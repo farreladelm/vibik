@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "vibik",
+  "displayName": "Vibik",
+  "description": "Companion Rubik's cube timer sidecar for Antigravity wait times.",
+  "version": "0.1.0",
+  "keywords": ["rubiks-cube", "timer", "speedcubing", "sidecar"]
+}
