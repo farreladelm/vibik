@@ -128,6 +128,11 @@ export function PanelHeader({
   return (
     <>
       <div className="header-top-row">
+        <span className="standby-brand">Vibik</span>
+        {utilityBadges}
+      </div>
+
+      <div className="header-session-row">
         <div className="session-controls">
           <select
             className="puzzle-type-select"
@@ -196,7 +201,6 @@ export function PanelHeader({
           >
             Delete
           </button>
-          {utilityBadges}
         </div>
       </div>
 

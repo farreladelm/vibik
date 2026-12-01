@@ -90,6 +90,14 @@ body,
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+.header-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -97,8 +105,8 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  flex: 1;
+  flex: 1 1 170px;
+  min-width: 140px;
 }
 
 .puzzle-type-select,
@@ -117,6 +125,7 @@ body,
 .puzzle-type-select {
   font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .puzzle-type-select:disabled {
@@ -125,14 +134,17 @@ body,
 }
 
 .session-select {
-  max-width: 145px;
-  min-width: 100px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
 
@@ -148,6 +160,7 @@ body,
   background: var(--vibik-card);
   color: var(--vibik-fg);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .header-action-btn:disabled {
@@ -186,6 +199,7 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .session-badge,
@@ -197,6 +211,7 @@ body,
   border-radius: 999px;
   background: var(--vibik-card);
   border: 1px solid var(--vibik-border);
+  white-space: nowrap;
 }
 
 .session-badge {
@@ -242,6 +257,7 @@ body,
   color: var(--vibik-secondary-fg);
   border: 1px solid var(--vibik-border);
   cursor: pointer;
+  white-space: nowrap;
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 
