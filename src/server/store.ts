@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Penalty, PuzzleType, Session, Solve } from '../shared/types.js';
+import { PUZZLE_TYPES, type Penalty, type PuzzleType, type Session, type Solve } from '../shared/types.js';
 
 interface PersistedData {
   version: 1;
@@ -15,6 +15,11 @@ export interface StoreSnapshot {
   sessions: Session[];
   solves: Solve[];
 }
+
+export type DeleteSessionResult =
+  | { status: 'not_found' }
+  | { status: 'last_for_puzzle_type' }
+  | { status: 'deleted'; deletedId: string; activeSessionChanged: boolean };
 
 /**
  * Writes UTF-8 content to disk atomically via a temporary sibling file and rename.
@@ -54,25 +59,44 @@ export class VibikStore {
     if (existsSync(this.filePath)) {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<PersistedData>;
       if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0 && Array.isArray(parsed.solves)) {
+        const sessions = [...parsed.sessions];
+        let modified = false;
+
+        for (const puzzleType of PUZZLE_TYPES) {
+          if (!sessions.some((s) => s.puzzleType === puzzleType)) {
+            sessions.push(createDefaultSession(puzzleType));
+            modified = true;
+          }
+        }
+
         const activeSessionId =
           typeof parsed.activeSessionId === 'string' &&
-          parsed.sessions.some((s) => s.id === parsed.activeSessionId)
+          sessions.some((s) => s.id === parsed.activeSessionId)
             ? parsed.activeSessionId
-            : parsed.sessions[0].id;
-        return {
+            : sessions[0].id;
+
+        if (activeSessionId !== parsed.activeSessionId) {
+          modified = true;
+        }
+
+        const normalized: PersistedData = {
           version: 1,
           activeSessionId,
-          sessions: parsed.sessions,
+          sessions,
           solves: parsed.solves,
         };
+        if (modified) {
+          writeJsonAtomic(this.filePath, normalized);
+        }
+        return normalized;
       }
     }
 
-    const defaultSession = createDefaultSession('3x3');
+    const sessions = PUZZLE_TYPES.map((puzzleType) => createDefaultSession(puzzleType));
     const initial: PersistedData = {
       version: 1,
-      activeSessionId: defaultSession.id,
-      sessions: [defaultSession],
+      activeSessionId: sessions[0].id,
+      sessions,
       solves: [],
     };
     writeJsonAtomic(this.filePath, initial);
@@ -115,5 +139,99 @@ export class VibikStore {
     this.data.solves.push(solve);
     writeJsonAtomic(this.filePath, this.data);
     return solve;
+  }
+
+  /**
+   * Creates a new named Session for a Puzzle Type and optionally activates it.
+   */
+  createSession(input: { name: string; puzzleType: PuzzleType; activate?: boolean }): Session {
+    const session: Session = {
+      id: randomUUID(),
+      name: input.name.trim(),
+      puzzleType: input.puzzleType,
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+    };
+    this.data.sessions.push(session);
+    if (input.activate) {
+      this.data.activeSessionId = session.id;
+    }
+    writeJsonAtomic(this.filePath, this.data);
+    return session;
+  }
+
+  /**
+   * Renames an existing Session by id, or returns null if not found.
+   */
+  renameSession(id: string, name: string): Session | null {
+    const session = this.data.sessions.find((s) => s.id === id);
+    if (!session) return null;
+    session.name = name.trim();
+    writeJsonAtomic(this.filePath, this.data);
+    return session;
+  }
+
+  /**
+   * Switches the active Session by id, or returns null if not found.
+   */
+  activateSession(id: string): Session | null {
+    const session = this.data.sessions.find((s) => s.id === id);
+    if (!session) return null;
+    this.data.activeSessionId = session.id;
+    writeJsonAtomic(this.filePath, this.data);
+    return session;
+  }
+
+  /**
+   * Deletes a Session and its Solves unless it is the last Session for its Puzzle Type.
+   */
+  deleteSession(id: string): DeleteSessionResult {
+    const target = this.data.sessions.find((s) => s.id === id);
+    if (!target) {
+      return { status: 'not_found' };
+    }
+
+    const samePuzzleRemaining = this.data.sessions.filter(
+      (s) => s.puzzleType === target.puzzleType && s.id !== id,
+    );
+    if (samePuzzleRemaining.length === 0) {
+      return { status: 'last_for_puzzle_type' };
+    }
+
+    this.data.sessions = this.data.sessions.filter((s) => s.id !== id);
+    this.data.solves = this.data.solves.filter((s) => s.sessionId !== id);
+
+    let activeSessionChanged = false;
+    if (this.data.activeSessionId === id) {
+      const replacement =
+        samePuzzleRemaining.find((s) => s.isDefault) ?? samePuzzleRemaining[0];
+      this.data.activeSessionId = replacement.id;
+      activeSessionChanged = true;
+    }
+
+    writeJsonAtomic(this.filePath, this.data);
+    return { status: 'deleted', deletedId: id, activeSessionChanged };
+  }
+
+  /**
+   * Updates the Penalty on an existing Solve by id, or returns null if not found.
+   */
+  updateSolvePenalty(id: string, penalty: Penalty): Solve | null {
+    const solve = this.data.solves.find((s) => s.id === id);
+    if (!solve) return null;
+    solve.penalty = penalty;
+    writeJsonAtomic(this.filePath, this.data);
+    return solve;
+  }
+
+  /**
+   * Deletes an existing Solve by id, returning true if deleted or false if not found.
+   */
+  deleteSolve(id: string): boolean {
+    const idx = this.data.solves.findIndex((s) => s.id === id);
+    if (idx === -1) return false;
+    this.data.solves.splice(idx, 1);
+    writeJsonAtomic(this.filePath, this.data);
+    return true;
   }
 }

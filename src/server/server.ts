@@ -1,18 +1,30 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, relative, resolve } from 'node:path';
-import type {
-  Penalty,
-  RecordSolveRequest,
-  RecordSolveResponse,
-  ScrambleResponse,
-  VibikStateResponse,
+import { computeSessionStats } from '../shared/stats.js';
+import {
+  PUZZLE_TYPES,
+  type CreateSessionRequest,
+  type CreateSessionResponse,
+  type DeleteSessionResponse,
+  type DeleteSolveResponse,
+  type Penalty,
+  type PuzzleType,
+  type RecordSolveRequest,
+  type RecordSolveResponse,
+  type RenameSessionRequest,
+  type RenameSessionResponse,
+  type ScrambleResponse,
+  type UpdateSolvePenaltyRequest,
+  type UpdateSolvePenaltyResponse,
+  type VibikStateResponse,
 } from '../shared/types.js';
 import { generateScramble } from './scramble.js';
 import { VibikStore, writeJsonAtomic } from './store.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const VALID_PENALTIES = new Set<Penalty>(['none', '+2', 'DNF']);
+const VALID_PUZZLE_TYPES = new Set<PuzzleType>(PUZZLE_TYPES);
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -85,18 +97,120 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
   let currentScramble = generateScramble(store.getSnapshot().activeSession.puzzleType);
   let boundUrl: string | null = null;
 
+  const buildStateResponse = (): VibikStateResponse => {
+    const snapshot = store.getSnapshot();
+    return {
+      activeSession: snapshot.activeSession,
+      sessions: snapshot.sessions,
+      solves: snapshot.solves,
+      currentScramble,
+      agentRunState: 'Idle',
+      stats: computeSessionStats(snapshot.solves),
+    };
+  };
+
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', boundUrl ?? 'http://127.0.0.1');
 
     if (method === 'GET' && url.pathname === '/api/state') {
-      const snapshot = store.getSnapshot();
-      const payload: VibikStateResponse = {
-        activeSession: snapshot.activeSession,
-        sessions: snapshot.sessions,
-        solves: snapshot.solves,
-        currentScramble,
-        agentRunState: 'Idle',
+      sendJson(res, 200, buildStateResponse());
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/sessions') {
+      let body: CreateSessionRequest;
+      try {
+        body = (await readJsonBody(req)) as CreateSessionRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      if (
+        !body ||
+        typeof body.name !== 'string' ||
+        body.name.trim().length === 0 ||
+        !VALID_PUZZLE_TYPES.has(body.puzzleType)
+      ) {
+        sendJson(res, 400, { error: 'Invalid session payload' });
+        return;
+      }
+
+      const activate = body.activate === true;
+      const session = store.createSession({
+        name: body.name,
+        puzzleType: body.puzzleType,
+        activate,
+      });
+      if (activate) {
+        currentScramble = generateScramble(session.puzzleType);
+      }
+      const payload: CreateSessionResponse = {
+        ...buildStateResponse(),
+        session,
+      };
+      sendJson(res, 201, payload);
+      return;
+    }
+
+    const activateSessionMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/activate$/);
+    if (method === 'POST' && activateSessionMatch) {
+      const sessionId = decodeURIComponent(activateSessionMatch[1]);
+      const session = store.activateSession(sessionId);
+      if (!session) {
+        sendJson(res, 404, { error: 'Session not found' });
+        return;
+      }
+      currentScramble = generateScramble(session.puzzleType);
+      sendJson(res, 200, buildStateResponse());
+      return;
+    }
+
+    const sessionIdMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (sessionIdMatch && method === 'PATCH') {
+      const sessionId = decodeURIComponent(sessionIdMatch[1]);
+      let body: RenameSessionRequest;
+      try {
+        body = (await readJsonBody(req)) as RenameSessionRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+      if (!body || typeof body.name !== 'string' || body.name.trim().length === 0) {
+        sendJson(res, 400, { error: 'Session name must be non-empty' });
+        return;
+      }
+      const session = store.renameSession(sessionId, body.name);
+      if (!session) {
+        sendJson(res, 404, { error: 'Session not found' });
+        return;
+      }
+      const payload: RenameSessionResponse = {
+        ...buildStateResponse(),
+        session,
+      };
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (sessionIdMatch && method === 'DELETE') {
+      const sessionId = decodeURIComponent(sessionIdMatch[1]);
+      const result = store.deleteSession(sessionId);
+      if (result.status === 'not_found') {
+        sendJson(res, 404, { error: 'Session not found' });
+        return;
+      }
+      if (result.status === 'last_for_puzzle_type') {
+        sendJson(res, 409, { error: 'Cannot delete the last remaining Session for a Puzzle Type' });
+        return;
+      }
+      if (result.activeSessionChanged) {
+        currentScramble = generateScramble(store.getSnapshot().activeSession.puzzleType);
+      }
+      const payload: DeleteSessionResponse = {
+        ...buildStateResponse(),
+        deletedId: result.deletedId,
       };
       sendJson(res, 200, payload);
       return;
@@ -152,6 +266,48 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         solves: snapshot.solves,
       };
       sendJson(res, 201, payload);
+      return;
+    }
+
+    const solveIdMatch = url.pathname.match(/^\/api\/solves\/([^/]+)$/);
+    if (solveIdMatch && method === 'PATCH') {
+      const solveId = decodeURIComponent(solveIdMatch[1]);
+      let body: UpdateSolvePenaltyRequest;
+      try {
+        body = (await readJsonBody(req)) as UpdateSolvePenaltyRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+      if (!body || !VALID_PENALTIES.has(body.penalty)) {
+        sendJson(res, 400, { error: 'Invalid penalty' });
+        return;
+      }
+      const solve = store.updateSolvePenalty(solveId, body.penalty);
+      if (!solve) {
+        sendJson(res, 404, { error: 'Solve not found' });
+        return;
+      }
+      const payload: UpdateSolvePenaltyResponse = {
+        solve,
+        solves: store.getSnapshot().solves,
+      };
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (solveIdMatch && method === 'DELETE') {
+      const solveId = decodeURIComponent(solveIdMatch[1]);
+      const deleted = store.deleteSolve(solveId);
+      if (!deleted) {
+        sendJson(res, 404, { error: 'Solve not found' });
+        return;
+      }
+      const payload: DeleteSolveResponse = {
+        deletedId: solveId,
+        solves: store.getSnapshot().solves,
+      };
+      sendJson(res, 200, payload);
       return;
     }
 
