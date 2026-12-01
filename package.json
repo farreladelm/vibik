@@ -1,0 +1,33 @@
+{
+  "name": "vibik",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity companion Rubik's cube timer sidecar plugin",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm.cmd run build:server && npm.cmd run build:client",
+    "test": "vitest run",
+    "dev:server": "node sidecars/vibik/main.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "scrambow": "^1.8.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.4.1",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}
