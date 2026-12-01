@@ -32,6 +32,7 @@ export interface VibikStateResponse {
   solves: Solve[];
   currentScramble: string;
   agentRunState: AgentRunState;
+  eventsUrl?: string;
 }
 
 export interface ScrambleResponse {

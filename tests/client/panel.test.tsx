@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { VibikClient } from '../../src/client/api.js';
+import { createVibikClient, type AgentStateEvent, type VibikClient } from '../../src/client/api.js';
 import { VibikApp } from '../../src/client/VibikApp.js';
 import type {
   RecordSolveRequest,
@@ -32,6 +32,7 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
     solves: [],
     currentScramble: "R U R' U' F2 L D' B2 R2 U",
     agentRunState: 'Idle',
+    eventsUrl: 'http://127.0.0.1:4317/api/events',
   };
 
   return {
@@ -63,6 +64,7 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
         },
       ],
     })),
+    subscribeAgentState: vi.fn(() => () => {}),
     ...overrides,
   };
 }
@@ -216,5 +218,79 @@ describe('Panel UI seam', () => {
     expect(screen.getByTestId('timer-state')).not.toHaveTextContent('Running');
     expect(screen.getByTestId('timer-surface')).toHaveAttribute('data-hold-phase', 'idle');
     expect(client.recordSolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays the live Agent Run State badge and updates it via SSE events', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const unsubscribeMock = vi.fn();
+
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((eventsUrl, onChange) => {
+        expect(eventsUrl).toBe('http://127.0.0.1:4317/api/events');
+        emitAgentState = onChange;
+        return unsubscribeMock;
+      }),
+    });
+
+    const { unmount } = render(<VibikApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-run-state')).toHaveTextContent('Idle');
+    });
+    expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-agent-run-state', 'Idle');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    expect(screen.getByTestId('agent-run-state')).toHaveTextContent('Busy');
+    expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-agent-run-state', 'Busy');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    expect(screen.getByTestId('agent-run-state')).toHaveTextContent('Idle');
+
+    unmount();
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('connects EventSource to eventsUrl in createVibikClient().subscribeAgentState', () => {
+    const listeners = new Map<string, (ev: MessageEvent) => void>();
+    const closeMock = vi.fn();
+    let constructedUrl = '';
+
+    class StubEventSource {
+      constructor(url: string) {
+        constructedUrl = url;
+      }
+      addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+        listeners.set(type, cb);
+      }
+      close() {
+        closeMock();
+      }
+    }
+
+    vi.stubGlobal('EventSource', StubEventSource);
+    try {
+      const client = createVibikClient();
+      const received: AgentStateEvent[] = [];
+      const unsubscribe = client.subscribeAgentState('http://127.0.0.1:9999/api/events', (evt) => {
+        received.push(evt);
+      });
+
+      expect(constructedUrl).toBe('http://127.0.0.1:9999/api/events');
+      listeners.get('agent-state')?.(
+        new MessageEvent('agent-state', {
+          data: JSON.stringify({ agentRunState: 'Busy', trackedConversationId: 'conv-es' }),
+        }),
+      );
+      expect(received).toEqual([{ agentRunState: 'Busy', trackedConversationId: 'conv-es' }]);
+
+      unsubscribe();
+      expect(closeMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

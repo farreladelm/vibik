@@ -8,8 +8,15 @@ import type {
   ScrambleResponse,
   VibikStateResponse,
 } from '../shared/types.js';
+import { AgentStateTracker, type AgentHookEvent, type AgentStateSnapshot } from './agent-tracker.js';
+import {
+  createConversationServiceFromEnv,
+  type ConversationServiceClient,
+} from './conversation-service.js';
 import { generateScramble } from './scramble.js';
 import { VibikStore, writeJsonAtomic } from './store.js';
+
+const DEFAULT_RECONCILE_INTERVAL_MS = 3000;
 
 const MAX_BODY_BYTES = 64 * 1024;
 const VALID_PENALTIES = new Set<Penalty>(['none', '+2', 'DNF']);
@@ -53,11 +60,20 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
+export interface TimerScheduler {
+  setInterval: (fn: () => void, ms: number) => unknown;
+  clearInterval: (handle: unknown) => void;
+}
+
 export interface VibikServerOptions {
   dataDir: string;
   port?: number;
   host?: string;
   staticDir?: string;
+  conversationService?: ConversationServiceClient | null;
+  reconcileIntervalMs?: number;
+  scheduler?: TimerScheduler;
+  now?: () => number;
 }
 
 export interface VibikServer {
@@ -75,6 +91,10 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body);
 }
 
+function formatSseAgentState(snapshot: AgentStateSnapshot): string {
+  return `event: agent-state\ndata: ${JSON.stringify(snapshot)}\n\n`;
+}
+
 /**
  * Creates the local Node.js sidecar HTTP server for Vibik.
  */
@@ -82,6 +102,29 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
   const host = options.host ?? '127.0.0.1';
   const requestedPort = options.port ?? 0;
   const store = new VibikStore(options.dataDir);
+  const reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
+  const conversationService =
+    options.conversationService !== undefined
+      ? options.conversationService
+      : createConversationServiceFromEnv();
+  const scheduler: TimerScheduler = options.scheduler ?? {
+    setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
+    clearInterval: (handle) => globalThis.clearInterval(handle as ReturnType<typeof setInterval>),
+  };
+  const agentTracker = new AgentStateTracker({
+    conversationService,
+    now: options.now,
+  });
+  const sseClients = new Set<ServerResponse>();
+  const unsubscribeTracker = agentTracker.subscribe((snapshot) => {
+    const frame = formatSseAgentState(snapshot);
+    for (const clientRes of sseClients) {
+      if (!clientRes.writableEnded) {
+        clientRes.write(frame);
+      }
+    }
+  });
+  let reconcileTimerHandle: unknown = null;
   let currentScramble = generateScramble(store.getSnapshot().activeSession.puzzleType);
   let boundUrl: string | null = null;
 
@@ -89,16 +132,85 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', boundUrl ?? 'http://127.0.0.1');
 
+    if (method === 'OPTIONS' && url.pathname === '/api/events') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      });
+      res.end();
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.flushHeaders?.();
+      sseClients.add(res);
+      res.write(formatSseAgentState(agentTracker.getSnapshot()));
+
+      const cleanup = () => {
+        sseClients.delete(res);
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+      return;
+    }
+
     if (method === 'GET' && url.pathname === '/api/state') {
+      if (agentTracker.shouldReconcileOnQuery(reconcileIntervalMs)) {
+        await agentTracker.reconcile();
+      }
       const snapshot = store.getSnapshot();
+      const agentSnapshot = agentTracker.getSnapshot();
       const payload: VibikStateResponse = {
         activeSession: snapshot.activeSession,
         sessions: snapshot.sessions,
         solves: snapshot.solves,
         currentScramble,
-        agentRunState: 'Idle',
+        agentRunState: agentSnapshot.agentRunState,
+        eventsUrl: boundUrl ? `${boundUrl}/api/events` : '/api/events',
       };
       sendJson(res, 200, payload);
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/hooks/agent-event') {
+      let body: Record<string, unknown>;
+      try {
+        body = (await readJsonBody(req)) as Record<string, unknown>;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      const hookEvent: AgentHookEvent = {
+        conversationId:
+          typeof body.conversationId === 'string'
+            ? body.conversationId
+            : typeof body.conversation_id === 'string'
+              ? body.conversation_id
+              : undefined,
+        hookEventName:
+          typeof body.hookEventName === 'string'
+            ? body.hookEventName
+            : typeof body.hook_event_name === 'string'
+              ? body.hook_event_name
+              : undefined,
+        event: typeof body.event === 'string' ? body.event : undefined,
+        fullyIdle:
+          typeof body.fullyIdle === 'boolean'
+            ? body.fullyIdle
+            : typeof body.fully_idle === 'boolean'
+              ? body.fully_idle
+              : undefined,
+      };
+
+      const updated = agentTracker.handleHookEvent(hookEvent);
+      sendJson(res, 200, { ok: true, ...updated });
       return;
     }
 
@@ -200,10 +312,28 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         port: address.port,
         pid: process.pid,
       });
+      await agentTracker.reconcile();
+      if (conversationService && reconcileIntervalMs > 0) {
+        reconcileTimerHandle = scheduler.setInterval(() => {
+          void agentTracker.reconcile();
+        }, reconcileIntervalMs);
+      }
       return { url: boundUrl, port: address.port };
     },
 
     async close() {
+      unsubscribeTracker();
+      if (reconcileTimerHandle !== null) {
+        scheduler.clearInterval(reconcileTimerHandle);
+        reconcileTimerHandle = null;
+      }
+      for (const clientRes of sseClients) {
+        if (!clientRes.writableEnded) {
+          clientRes.end();
+        }
+      }
+      sseClients.clear();
+      server.closeAllConnections?.();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });

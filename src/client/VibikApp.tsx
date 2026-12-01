@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Session, Solve, TimerState } from '../shared/types.js';
+import type { AgentRunState, Session, Solve, TimerState } from '../shared/types.js';
 import type { VibikClient } from './api.js';
 
 const HOLD_READY_MS = 300;
@@ -42,6 +42,7 @@ export function VibikApp({ client }: VibikAppProps) {
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [currentScramble, setCurrentScramble] = useState<string>('');
   const [solves, setSolves] = useState<Solve[]>([]);
+  const [agentRunState, setAgentRunState] = useState<AgentRunState>('Idle');
   const [timerState, setTimerState] = useState<TimerState>('Idle');
   const [holdPhase, setHoldPhase] = useState<HoldPhase>('idle');
   const [elapsedMs, setElapsedMs] = useState<number>(0);
@@ -112,6 +113,7 @@ export function VibikApp({ client }: VibikAppProps) {
 
   useEffect(() => {
     let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
     client
       .getState()
       .then((state) => {
@@ -119,6 +121,12 @@ export function VibikApp({ client }: VibikAppProps) {
         setActiveSession(state.activeSession);
         setCurrentScramble(state.currentScramble);
         setSolves(state.solves);
+        setAgentRunState(state.agentRunState);
+        unsubscribe = client.subscribeAgentState(state.eventsUrl, (event) => {
+          if (!cancelled) {
+            setAgentRunState(event.agentRunState);
+          }
+        });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -126,6 +134,7 @@ export function VibikApp({ client }: VibikAppProps) {
       });
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
   }, [client]);
 
@@ -210,9 +219,19 @@ export function VibikApp({ client }: VibikAppProps) {
         <span className="session-badge" data-testid="session-badge">
           {activeSession ? activeSession.name : '3x3 Default'}
         </span>
-        <span className="timer-state-badge" data-testid="timer-state">
-          {timerState}
-        </span>
+        <div className="header-badges">
+          <span
+            className={`agent-state-badge agent-${agentRunState.toLowerCase()}`}
+            data-testid="agent-run-state"
+            data-agent-run-state={agentRunState}
+            title="Agent Run State"
+          >
+            {agentRunState}
+          </span>
+          <span className="timer-state-badge" data-testid="timer-state">
+            {timerState}
+          </span>
+        </div>
       </header>
 
       <section className="scramble-section" aria-label="Scramble">
