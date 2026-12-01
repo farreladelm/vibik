@@ -5,6 +5,19 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createVibikServer } from '../../src/server/index.js';
 
 const WCA_3X3_MOVE_RE = /^([RUFLDB][2']?)(?:\s+([RUFLDB][2']?))*$/;
+const WCA_2X2_MOVE_RE = /^([RUF][2']?)(?:\s+([RUF][2']?))*$/;
+const WCA_4X4_MOVE_RE = /^([RUFLDB]w?[2']?)(?:\s+([RUFLDB]w?[2']?))*$/;
+const WCA_PYRAMINX_MOVE_RE = /^([ULRBulrb][']?)(?:\s+([ULRBulrb][']?))*$/;
+const WCA_SKEWB_MOVE_RE = /^([ULRB][']?)(?:\s+([ULRB][']?))*$/;
+
+const PUZZLE_TYPE_SPECS = [
+  { puzzleType: '3x3', moveRegex: WCA_3X3_MOVE_RE, minMoves: 15 },
+  { puzzleType: '2x2', moveRegex: WCA_2X2_MOVE_RE, minMoves: 4 },
+  { puzzleType: '4x4', moveRegex: WCA_4X4_MOVE_RE, minMoves: 30 },
+  { puzzleType: '3x3 OH', moveRegex: WCA_3X3_MOVE_RE, minMoves: 15 },
+  { puzzleType: 'Pyraminx', moveRegex: WCA_PYRAMINX_MOVE_RE, minMoves: 6 },
+  { puzzleType: 'Skewb', moveRegex: WCA_SKEWB_MOVE_RE, minMoves: 7 },
+] as const;
 
 describe('Sidecar HTTP Server seam', () => {
   const tempDirs: string[] = [];
@@ -198,6 +211,84 @@ describe('Sidecar HTTP Server seam', () => {
     const preloadRes = await fetch(`${url}/preload.js`);
     expect(preloadRes.status).toBe(200);
     expect(preloadRes.headers.get('content-type')).toContain('javascript');
+  });
+
+  it('generates offline WCA-standard Scrambles for all 6 v1 Puzzle Types and rejects unsupported ones', async () => {
+    const dataDir = makeTempDataDir();
+    const server = createVibikServer({ dataDir, port: 0 });
+    servers.push(server);
+    const { url } = await server.start();
+
+    for (const spec of PUZZLE_TYPE_SPECS) {
+      const res = await fetch(`${url}/api/scramble`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ puzzleType: spec.puzzleType }),
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.puzzleType).toBe(spec.puzzleType);
+      expect(body.scramble).toMatch(spec.moveRegex);
+      expect(body.scramble.split(/\s+/).length).toBeGreaterThanOrEqual(spec.minMoves);
+    }
+
+    const invalidRes = await fetch(`${url}/api/scramble`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ puzzleType: 'Megaminx' }),
+    });
+    expect(invalidRes.status).toBe(400);
+  });
+
+  it('switches the active Puzzle Type, updates Scramble & Session, generates Next Scramble for it, and persists across restarts', async () => {
+    const dataDir = makeTempDataDir();
+    const server1 = createVibikServer({ dataDir, port: 0 });
+    servers.push(server1);
+    const { url: url1 } = await server1.start();
+
+    const switchRes = await fetch(`${url1}/api/puzzle-type`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ puzzleType: 'Pyraminx' }),
+    });
+    expect(switchRes.status).toBe(200);
+    const switched = await switchRes.json();
+    expect(switched.activeSession).toMatchObject({
+      puzzleType: 'Pyraminx',
+      name: 'Pyraminx Default',
+      isDefault: true,
+    });
+    expect(switched.currentScramble).toMatch(WCA_PYRAMINX_MOVE_RE);
+    expect(switched.solves).toEqual([]);
+
+    // Requesting Next Scramble without specifying puzzleType uses the active Pyraminx Puzzle Type
+    const nextRes = await fetch(`${url1}/api/scramble`, { method: 'POST' });
+    expect(nextRes.status).toBe(200);
+    const nextBody = await nextRes.json();
+    expect(nextBody.puzzleType).toBe('Pyraminx');
+    expect(nextBody.scramble).toMatch(WCA_PYRAMINX_MOVE_RE);
+
+    // Rejects invalid puzzleType on switch
+    const badSwitch = await fetch(`${url1}/api/puzzle-type`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ puzzleType: 'Clock' }),
+    });
+    expect(badSwitch.status).toBe(400);
+
+    await server1.close();
+    servers.pop();
+
+    const server2 = createVibikServer({ dataDir, port: 0 });
+    servers.push(server2);
+    const { url: url2 } = await server2.start();
+
+    const restarted = await (await fetch(`${url2}/api/state`)).json();
+    expect(restarted.activeSession).toMatchObject({
+      puzzleType: 'Pyraminx',
+      name: 'Pyraminx Default',
+    });
+    expect(restarted.currentScramble).toMatch(WCA_PYRAMINX_MOVE_RE);
   });
 
   it('supports creating, activating, renaming, and persisting Sessions with Puzzle Type-matched Scrambles', async () => {
@@ -507,7 +598,6 @@ describe('Sidecar HTTP Server seam', () => {
     const twoDnfTwelveState = await (await fetch(`${url}/api/state`)).json();
     expect(twoDnfTwelveState.stats.ao12).toEqual({ kind: 'dnf' });
 
-    // Clean up unused lint warning check
     expect(sixth.solve.penalty).toBe('DNF');
   });
 });

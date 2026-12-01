@@ -3,7 +3,6 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, relative, resolve } from 'node:path';
 import { computeSessionStats } from '../shared/stats.js';
 import {
-  PUZZLE_TYPES,
   type CreateSessionRequest,
   type CreateSessionResponse,
   type DeleteSessionResponse,
@@ -14,17 +13,18 @@ import {
   type RecordSolveResponse,
   type RenameSessionRequest,
   type RenameSessionResponse,
+  type ScrambleRequest,
   type ScrambleResponse,
+  type SwitchPuzzleTypeRequest,
   type UpdateSolvePenaltyRequest,
   type UpdateSolvePenaltyResponse,
   type VibikStateResponse,
 } from '../shared/types.js';
-import { generateScramble } from './scramble.js';
+import { generateScramble, isSupportedPuzzleType } from './scramble.js';
 import { VibikStore, writeJsonAtomic } from './store.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const VALID_PENALTIES = new Set<Penalty>(['none', '+2', 'DNF']);
-const VALID_PUZZLE_TYPES = new Set<PuzzleType>(PUZZLE_TYPES);
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -118,6 +118,26 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
       return;
     }
 
+    if (method === 'POST' && url.pathname === '/api/puzzle-type') {
+      let body: SwitchPuzzleTypeRequest;
+      try {
+        body = (await readJsonBody(req)) as SwitchPuzzleTypeRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      if (!body || !isSupportedPuzzleType(body.puzzleType)) {
+        sendJson(res, 400, { error: 'Unsupported puzzle type' });
+        return;
+      }
+
+      const snapshot = store.switchPuzzleType(body.puzzleType);
+      currentScramble = generateScramble(snapshot.activeSession.puzzleType);
+      sendJson(res, 200, buildStateResponse());
+      return;
+    }
+
     if (method === 'POST' && url.pathname === '/api/sessions') {
       let body: CreateSessionRequest;
       try {
@@ -131,7 +151,7 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         !body ||
         typeof body.name !== 'string' ||
         body.name.trim().length === 0 ||
-        !VALID_PUZZLE_TYPES.has(body.puzzleType)
+        !isSupportedPuzzleType(body.puzzleType)
       ) {
         sendJson(res, 400, { error: 'Invalid session payload' });
         return;
@@ -217,11 +237,31 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/scramble') {
-      const puzzleType = store.getSnapshot().activeSession.puzzleType;
-      currentScramble = generateScramble(puzzleType);
+      let body: ScrambleRequest;
+      try {
+        body = (await readJsonBody(req)) as ScrambleRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      const activePuzzleType = store.getSnapshot().activeSession.puzzleType;
+      let targetPuzzleType: PuzzleType = activePuzzleType;
+      if (body && body.puzzleType !== undefined) {
+        if (!isSupportedPuzzleType(body.puzzleType)) {
+          sendJson(res, 400, { error: 'Unsupported puzzle type' });
+          return;
+        }
+        targetPuzzleType = body.puzzleType;
+      }
+
+      const scramble = generateScramble(targetPuzzleType);
+      if (targetPuzzleType === activePuzzleType) {
+        currentScramble = scramble;
+      }
       const payload: ScrambleResponse = {
-        puzzleType,
-        scramble: currentScramble,
+        puzzleType: targetPuzzleType,
+        scramble,
       };
       sendJson(res, 200, payload);
       return;

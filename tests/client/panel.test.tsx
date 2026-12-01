@@ -4,7 +4,24 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VibikClient } from '../../src/client/api.js';
 import { VibikApp } from '../../src/client/VibikApp.js';
-import { PUZZLE_TYPES, type CreateSessionRequest, type CreateSessionResponse, type DeleteSessionResponse, type DeleteSolveResponse, type Penalty, type RecordSolveRequest, type RecordSolveResponse, type RenameSessionRequest, type RenameSessionResponse, type ScrambleResponse, type Session, type Solve, type UpdateSolvePenaltyResponse, type VibikStateResponse } from '../../src/shared/types.js';
+import {
+  PUZZLE_TYPES,
+  type CreateSessionRequest,
+  type CreateSessionResponse,
+  type DeleteSessionResponse,
+  type DeleteSolveResponse,
+  type Penalty,
+  type PuzzleType,
+  type RecordSolveRequest,
+  type RecordSolveResponse,
+  type RenameSessionRequest,
+  type RenameSessionResponse,
+  type ScrambleResponse,
+  type Session,
+  type Solve,
+  type UpdateSolvePenaltyResponse,
+  type VibikStateResponse,
+} from '../../src/shared/types.js';
 
 function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
   const defaultSessions: Session[] = PUZZLE_TYPES.map((puzzleType, index) => ({
@@ -34,8 +51,15 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
 
   return {
     getState: vi.fn(async (): Promise<VibikStateResponse> => getSnapshot()),
-    requestScramble: vi.fn(async (): Promise<ScrambleResponse> => ({
-      puzzleType: activeSession.puzzleType,
+    switchPuzzleType: vi.fn(async (puzzleType: PuzzleType): Promise<VibikStateResponse> => {
+      activeSession =
+        sessions.find((s) => s.puzzleType === puzzleType && s.isDefault) ??
+        sessions.find((s) => s.puzzleType === puzzleType)!;
+      currentScramble = puzzleType === 'Skewb' ? "R' U B L' B R B' U'" : "F2 R' U2 F' R U'";
+      return getSnapshot();
+    }),
+    requestScramble: vi.fn(async (puzzleType?: PuzzleType): Promise<ScrambleResponse> => ({
+      puzzleType: puzzleType ?? activeSession.puzzleType,
       scramble: "D2 F' L2 U R2 B' D L F2",
     })),
     recordSolve: vi.fn(async (input: RecordSolveRequest): Promise<RecordSolveResponse> => {
@@ -269,6 +293,89 @@ describe('Panel UI seam', () => {
     expect(client.recordSolve).toHaveBeenCalledTimes(1);
   });
 
+  it('switches the active Puzzle Type and updates the displayed Scramble and Session', async () => {
+    const client = makeStubClient();
+    render(<VibikApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
+    });
+
+    const select = screen.getByLabelText(/puzzle type/i) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([...PUZZLE_TYPES]);
+
+    await act(async () => {
+      fireEvent.change(select, { target: { value: 'Skewb' } });
+    });
+
+    await waitFor(() => {
+      expect(client.switchPuzzleType).toHaveBeenCalledWith('Skewb');
+      expect(screen.getByTestId('session-badge')).toHaveTextContent('Skewb Default');
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R' U B L' B R B' U'");
+    });
+  });
+
+  it('fetches and displays a fresh Scramble when clicking Next Scramble with no 2D/3D preview', async () => {
+    const client = makeStubClient({
+      requestScramble: vi.fn(async (puzzleType?: PuzzleType): Promise<ScrambleResponse> => ({
+        puzzleType: puzzleType ?? '3x3',
+        scramble: "U2 B' R2 D' L2 F2 U R2",
+      })),
+    });
+    render(<VibikApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
+    });
+
+    const scrambleSection = screen.getByRole('region', { name: /scramble/i });
+    expect(scrambleSection.querySelector('canvas')).toBeNull();
+    expect(scrambleSection.querySelector('svg')).toBeNull();
+
+    const nextButton = screen.getByRole('button', { name: /next scramble/i });
+    await act(async () => {
+      fireEvent.click(nextButton);
+    });
+
+    await waitFor(() => {
+      expect(client.requestScramble).toHaveBeenCalledWith('3x3');
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("U2 B' R2 D' L2 F2 U R2");
+    });
+  });
+
+  it('copies the current Scramble to clipboard and shows brief visual confirmation', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const client = makeStubClient();
+    render(<VibikApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
+    });
+
+    vi.useFakeTimers();
+
+    const copyButton = screen.getByRole('button', { name: /copy/i });
+    await act(async () => {
+      fireEvent.click(copyButton);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledWith("R U R' U' F2 L D' B2 R2 U");
+    expect(screen.getByTestId('copy-scramble-btn')).toHaveTextContent('Copied!');
+
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
+    expect(screen.getByTestId('copy-scramble-btn')).toHaveTextContent('Copy');
+  });
+
   it('switches Sessions grouped by Puzzle Type and supports inline create, rename, and delete with last-session protection', async () => {
     const client = makeStubClient();
     render(<VibikApp client={client} />);
@@ -299,7 +406,7 @@ describe('Panel UI seam', () => {
     expect(screen.getByTestId('timer-surface')).toHaveAttribute('data-hold-phase', 'idle');
 
     fireEvent.change(nameInput, { target: { value: 'OH Finals' } });
-    const puzzleSelect = screen.getByRole('combobox', { name: /puzzle type/i });
+    const puzzleSelect = screen.getByRole('combobox', { name: /new session puzzle type/i });
     fireEvent.change(puzzleSelect, { target: { value: '3x3 OH' } });
     fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
 

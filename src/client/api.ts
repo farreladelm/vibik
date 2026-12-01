@@ -4,6 +4,7 @@ import type {
   DeleteSessionResponse,
   DeleteSolveResponse,
   Penalty,
+  PuzzleType,
   RecordSolveRequest,
   RecordSolveResponse,
   RenameSessionRequest,
@@ -24,7 +25,8 @@ declare global {
 
 export interface VibikClient {
   getState: () => Promise<VibikStateResponse>;
-  requestScramble: () => Promise<ScrambleResponse>;
+  switchPuzzleType: (puzzleType: PuzzleType) => Promise<VibikStateResponse>;
+  requestScramble: (puzzleType?: PuzzleType) => Promise<ScrambleResponse>;
   recordSolve: (input: RecordSolveRequest) => Promise<RecordSolveResponse>;
   createSession: (input: CreateSessionRequest) => Promise<CreateSessionResponse>;
   renameSession: (id: string, input: RenameSessionRequest) => Promise<RenameSessionResponse>;
@@ -73,7 +75,13 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 export function createVibikClient(): VibikClient {
   return {
     getState: () => requestJson<VibikStateResponse>('/api/state'),
-    requestScramble: () => requestJson<ScrambleResponse>('/api/scramble', { method: 'POST' }),
+    switchPuzzleType: (puzzleType) =>
+      requestJson<VibikStateResponse>('/api/puzzle-type', jsonInit('POST', { puzzleType })),
+    requestScramble: (puzzleType) =>
+      requestJson<ScrambleResponse>(
+        '/api/scramble',
+        jsonInit('POST', puzzleType ? { puzzleType } : undefined),
+      ),
     recordSolve: (input) => requestJson<RecordSolveResponse>('/api/solves', jsonInit('POST', input)),
     createSession: (input) =>
       requestJson<CreateSessionResponse>('/api/sessions', jsonInit('POST', input)),

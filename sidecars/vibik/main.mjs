@@ -89,7 +89,8 @@ async function main() {
     };
 
     app.api('/api/state', () => forward('GET', '/api/state'), 'GET');
-    app.api('/api/scramble', () => forward('POST', '/api/scramble'), 'POST');
+    app.api('/api/puzzle-type', (data) => forward('POST', '/api/puzzle-type', data), 'POST');
+    app.api('/api/scramble', (data) => forward('POST', '/api/scramble', data), 'POST');
     app.api('/api/sessions', (data) => forward('POST', '/api/sessions', data), 'POST');
     app.api(
       '/api/sessions/:id/activate',

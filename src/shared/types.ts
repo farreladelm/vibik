@@ -56,9 +56,17 @@ export interface VibikStateResponse {
   stats?: SessionStats;
 }
 
+export interface ScrambleRequest {
+  puzzleType?: PuzzleType;
+}
+
 export interface ScrambleResponse {
   puzzleType: PuzzleType;
   scramble: string;
+}
+
+export interface SwitchPuzzleTypeRequest {
+  puzzleType: PuzzleType;
 }
 
 export interface RecordSolveRequest {
