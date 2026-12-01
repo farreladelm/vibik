@@ -74,10 +74,73 @@ async function main() {
       app.api(`/${rel}`, () => new Response(readFileSync(filePath), { contentType }), 'GET');
     }
 
+    const resolveForwardPath = (fallbackPath, req) => {
+      if (req && typeof req.path === 'string' && req.path.startsWith('/api/')) {
+        return req.path;
+      }
+      if (req && typeof req.url === 'string') {
+        try {
+          return new URL(req.url, 'http://localhost').pathname;
+        } catch {
+          // ignore invalid URL and fall back
+        }
+      }
+      return fallbackPath;
+    };
+
     app.api('/api/state', () => forward('GET', '/api/state'), 'GET');
     app.api('/api/puzzle-type', (data) => forward('POST', '/api/puzzle-type', data), 'POST');
     app.api('/api/scramble', (data) => forward('POST', '/api/scramble', data), 'POST');
+    app.api('/api/sessions', (data) => forward('POST', '/api/sessions', data), 'POST');
+    app.api(
+      '/api/sessions/:id/activate',
+      (data, req) =>
+        forward(
+          'POST',
+          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}/activate`, req),
+          data,
+        ),
+      'POST',
+    );
+    app.api(
+      '/api/sessions/:id',
+      (data, req) =>
+        forward(
+          'PATCH',
+          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
+          data,
+        ),
+      'PATCH',
+    );
+    app.api(
+      '/api/sessions/:id',
+      (data, req) =>
+        forward(
+          'DELETE',
+          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
+        ),
+      'DELETE',
+    );
     app.api('/api/solves', (data) => forward('POST', '/api/solves', data), 'POST');
+    app.api(
+      '/api/solves/:id',
+      (data, req) =>
+        forward(
+          'PATCH',
+          resolveForwardPath(`/api/solves/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
+          data,
+        ),
+      'PATCH',
+    );
+    app.api(
+      '/api/solves/:id',
+      (data, req) =>
+        forward(
+          'DELETE',
+          resolveForwardPath(`/api/solves/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
+        ),
+      'DELETE',
+    );
     app.api('/api/hooks/agent-event', (data) => forward('POST', '/api/hooks/agent-event', data), 'POST');
 
     app.run();

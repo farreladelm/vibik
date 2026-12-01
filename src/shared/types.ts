@@ -7,7 +7,7 @@ export const PUZZLE_TYPES: readonly PuzzleType[] = [
   '3x3 OH',
   'Pyraminx',
   'Skewb',
-];
+] as const;
 
 export type Penalty = 'none' | '+2' | 'DNF';
 
@@ -53,6 +53,18 @@ export interface Session {
   createdAt: string;
 }
 
+export type StatValue =
+  | { kind: 'empty' }
+  | { kind: 'dnf' }
+  | { kind: 'time'; ms: number };
+
+export interface SessionStats {
+  count: number;
+  best: StatValue;
+  ao5: StatValue;
+  ao12: StatValue;
+}
+
 export interface VibikStateResponse {
   activeSession: Session;
   sessions: Session[];
@@ -61,6 +73,7 @@ export interface VibikStateResponse {
   agentRunState: AgentRunState;
   eventsUrl?: string;
   settings?: Partial<VibikSettings>;
+  stats?: SessionStats;
 }
 
 export interface ScrambleRequest {
@@ -86,5 +99,41 @@ export interface RecordSolveRequest {
 export interface RecordSolveResponse {
   solve: Solve;
   nextScramble: string;
+  solves: Solve[];
+}
+
+export interface CreateSessionRequest {
+  name: string;
+  puzzleType: PuzzleType;
+  activate?: boolean;
+}
+
+export interface CreateSessionResponse extends VibikStateResponse {
+  session: Session;
+}
+
+export interface RenameSessionRequest {
+  name: string;
+}
+
+export interface RenameSessionResponse extends VibikStateResponse {
+  session: Session;
+}
+
+export interface DeleteSessionResponse extends VibikStateResponse {
+  deletedId: string;
+}
+
+export interface UpdateSolvePenaltyRequest {
+  penalty: Penalty;
+}
+
+export interface UpdateSolvePenaltyResponse {
+  solve: Solve;
+  solves: Solve[];
+}
+
+export interface DeleteSolveResponse {
+  deletedId: string;
   solves: Solve[];
 }
