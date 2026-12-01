@@ -308,9 +308,18 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     const activateSessionMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/activate$/);
-    if (method === 'POST' && activateSessionMatch) {
-      const sessionId = decodeURIComponent(activateSessionMatch[1]);
-      const session = store.activateSession(sessionId);
+    const activateSessionId =
+      activateSessionMatch
+        ? decodeURIComponent(activateSessionMatch[1])
+        : url.pathname === '/api/sessions/activate'
+          ? (url.searchParams.get('id') ?? '')
+          : null;
+    if (method === 'POST' && activateSessionId !== null) {
+      if (!activateSessionId) {
+        sendJson(res, 404, { error: 'Session not found' });
+        return;
+      }
+      const session = store.activateSession(activateSessionId);
       if (!session) {
         sendJson(res, 404, { error: 'Session not found' });
         return;
@@ -321,8 +330,13 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     const sessionIdMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
-    if (sessionIdMatch && method === 'PATCH') {
-      const sessionId = decodeURIComponent(sessionIdMatch[1]);
+    const sessionIdParam = sessionIdMatch
+      ? decodeURIComponent(sessionIdMatch[1])
+      : url.pathname === '/api/sessions' && (method === 'PATCH' || method === 'DELETE')
+        ? (url.searchParams.get('id') ?? '')
+        : null;
+    if (sessionIdParam !== null && method === 'PATCH') {
+      const sessionId = sessionIdParam;
       const parsed = await tryReadJsonBody<RenameSessionRequest>(req, res);
       if (!parsed.ok) return;
       const body = parsed.body;
@@ -330,7 +344,7 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         sendJson(res, 400, { error: 'Session name must be non-empty' });
         return;
       }
-      const session = store.renameSession(sessionId, body.name);
+      const session = sessionId ? store.renameSession(sessionId, body.name) : null;
       if (!session) {
         sendJson(res, 404, { error: 'Session not found' });
         return;
@@ -343,9 +357,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
       return;
     }
 
-    if (sessionIdMatch && method === 'DELETE') {
-      const sessionId = decodeURIComponent(sessionIdMatch[1]);
-      const result = store.deleteSession(sessionId);
+    if (sessionIdParam !== null && method === 'DELETE') {
+      const sessionId = sessionIdParam;
+      const result = sessionId ? store.deleteSession(sessionId) : { status: 'not_found' as const };
       if (result.status === 'not_found') {
         sendJson(res, 404, { error: 'Session not found' });
         return;
@@ -431,8 +445,13 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     const solveIdMatch = url.pathname.match(/^\/api\/solves\/([^/]+)$/);
-    if (solveIdMatch && method === 'PATCH') {
-      const solveId = decodeURIComponent(solveIdMatch[1]);
+    const solveIdParam = solveIdMatch
+      ? decodeURIComponent(solveIdMatch[1])
+      : url.pathname === '/api/solves' && (method === 'PATCH' || method === 'DELETE')
+        ? (url.searchParams.get('id') ?? '')
+        : null;
+    if (solveIdParam !== null && method === 'PATCH') {
+      const solveId = solveIdParam;
       const parsed = await tryReadJsonBody<UpdateSolvePenaltyRequest>(req, res);
       if (!parsed.ok) return;
       const body = parsed.body;
@@ -440,7 +459,7 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         sendJson(res, 400, { error: 'Invalid penalty' });
         return;
       }
-      const solve = store.updateSolvePenalty(solveId, body.penalty);
+      const solve = solveId ? store.updateSolvePenalty(solveId, body.penalty) : null;
       if (!solve) {
         sendJson(res, 404, { error: 'Solve not found' });
         return;
@@ -453,9 +472,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
       return;
     }
 
-    if (solveIdMatch && method === 'DELETE') {
-      const solveId = decodeURIComponent(solveIdMatch[1]);
-      const deleted = store.deleteSolve(solveId);
+    if (solveIdParam !== null && method === 'DELETE') {
+      const solveId = solveIdParam;
+      const deleted = solveId ? store.deleteSolve(solveId) : false;
       if (!deleted) {
         sendJson(res, 404, { error: 'Solve not found' });
         return;

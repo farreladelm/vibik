@@ -18,18 +18,12 @@ export const API_ROUTES = [
   { method: 'POST', pattern: '/api/puzzle-type', hasBody: true },
   { method: 'POST', pattern: '/api/scramble', hasBody: true },
   { method: 'POST', pattern: '/api/sessions', hasBody: true },
-  {
-    method: 'POST',
-    pattern: '/api/sessions/:id/activate',
-    basePath: '/api/sessions',
-    suffix: '/activate',
-    hasBody: true,
-  },
-  { method: 'PATCH', pattern: '/api/sessions/:id', basePath: '/api/sessions', hasBody: true },
-  { method: 'DELETE', pattern: '/api/sessions/:id', basePath: '/api/sessions' },
+  { method: 'POST', pattern: '/api/sessions/activate', forwardQuery: true, hasBody: true },
+  { method: 'PATCH', pattern: '/api/sessions', forwardQuery: true, hasBody: true },
+  { method: 'DELETE', pattern: '/api/sessions', forwardQuery: true },
   { method: 'POST', pattern: '/api/solves', hasBody: true },
-  { method: 'PATCH', pattern: '/api/solves/:id', basePath: '/api/solves', hasBody: true },
-  { method: 'DELETE', pattern: '/api/solves/:id', basePath: '/api/solves' },
+  { method: 'PATCH', pattern: '/api/solves', forwardQuery: true, hasBody: true },
+  { method: 'DELETE', pattern: '/api/solves', forwardQuery: true },
   { method: 'POST', pattern: '/api/hooks/agent-event', hasBody: true },
 ];
 
@@ -145,17 +139,22 @@ async function main() {
       const rel = relative(staticDir, filePath).replaceAll('\\', '/');
       if (rel === 'index.html') continue;
       const contentType = MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
-      app.api(`/${rel}`, () => new Response(readFileSync(filePath), { contentType }), 'GET');
+      app.api(
+        `/${rel}`,
+        () =>
+          new Response(readFileSync(filePath), {
+            contentType,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          }),
+        'GET',
+      );
     }
 
     for (const route of API_ROUTES) {
       app.api(
         route.pattern,
         (data, req) => {
-          const fallbackPath = route.basePath
-            ? `${route.basePath}/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}${route.suffix ?? ''}`
-            : route.pattern;
-          const targetPath = resolveForwardPath(fallbackPath, req, data, route.forwardQuery);
+          const targetPath = resolveForwardPath(route.pattern, req, data, route.forwardQuery);
           return forward(route.method, targetPath, route.hasBody ? data : undefined);
         },
         route.method,

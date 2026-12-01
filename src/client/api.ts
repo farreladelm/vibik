@@ -49,11 +49,23 @@ export interface VibikClient {
   ) => () => void;
 }
 
+function isSidecarHost(): boolean {
+  return typeof window !== 'undefined' && typeof window.sidecar?.fetch === 'function';
+}
+
 function getTransportFetch(): typeof fetch {
-  if (typeof window !== 'undefined' && typeof window.sidecar?.fetch === 'function') {
-    return window.sidecar.fetch.bind(window.sidecar);
+  if (isSidecarHost()) {
+    return window.sidecar!.fetch!.bind(window.sidecar);
   }
   return fetch;
+}
+
+function buildResourcePath(collectionPath: string, id: string, suffix = ''): string {
+  const encodedId = encodeURIComponent(id);
+  if (isSidecarHost()) {
+    return `${collectionPath}${suffix}?id=${encodedId}`;
+  }
+  return `${collectionPath}/${encodedId}${suffix}`;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -110,24 +122,24 @@ export function createVibikClient(): VibikClient {
       requestJson<CreateSessionResponse>('/api/sessions', jsonInit('POST', input)),
     renameSession: (id, input) =>
       requestJson<RenameSessionResponse>(
-        `/api/sessions/${encodeURIComponent(id)}`,
+        buildResourcePath('/api/sessions', id),
         jsonInit('PATCH', input),
       ),
     deleteSession: (id) =>
-      requestJson<DeleteSessionResponse>(`/api/sessions/${encodeURIComponent(id)}`, {
+      requestJson<DeleteSessionResponse>(buildResourcePath('/api/sessions', id), {
         method: 'DELETE',
       }),
     activateSession: (id) =>
-      requestJson<VibikStateResponse>(`/api/sessions/${encodeURIComponent(id)}/activate`, {
+      requestJson<VibikStateResponse>(buildResourcePath('/api/sessions', id, '/activate'), {
         method: 'POST',
       }),
     updateSolvePenalty: (id, penalty) =>
       requestJson<UpdateSolvePenaltyResponse>(
-        `/api/solves/${encodeURIComponent(id)}`,
+        buildResourcePath('/api/solves', id),
         jsonInit('PATCH', { penalty }),
       ),
     deleteSolve: (id) =>
-      requestJson<DeleteSolveResponse>(`/api/solves/${encodeURIComponent(id)}`, {
+      requestJson<DeleteSolveResponse>(buildResourcePath('/api/solves', id), {
         method: 'DELETE',
       }),
     updateSettings: (partial) =>
