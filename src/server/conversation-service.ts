@@ -33,7 +33,10 @@ function parseConversationSummary(raw: unknown): ConversationSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
   const id = record.id ?? record.conversationId ?? record.conversation_id;
-  const rawRunState = record.runState ?? record.run_state;
+  const stateRecord =
+    record.state && typeof record.state === 'object' ? (record.state as Record<string, unknown>) : null;
+  const rawRunState =
+    record.runState ?? record.run_state ?? stateRecord?.runState ?? stateRecord?.run_state;
   if (typeof id !== 'string' || id.length === 0) return null;
   const runState: ConversationRunState =
     typeof rawRunState === 'string' && VALID_RUN_STATES.has(rawRunState as ConversationRunState)

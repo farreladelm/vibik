@@ -35,6 +35,7 @@ function isIdleOrCancellingState(runState: ConversationRunState | undefined): bo
 export class AgentStateTracker {
   private agentRunState: AgentRunState = 'Idle';
   private trackedConversationId: string | null = null;
+  private preferredConversationId: string | null = null;
   private lastHookAt: number | null = null;
   private inFlightReconcile: Promise<AgentStateSnapshot> | null = null;
   private readonly listeners = new Set<AgentStateListener>();
@@ -108,8 +109,12 @@ export class AgentStateTracker {
       typeof preferredConversationId === 'string' && preferredConversationId.trim().length > 0
         ? preferredConversationId.trim()
         : null;
+    if (normalizedPreferred) {
+      this.preferredConversationId = normalizedPreferred;
+    }
+    const effectivePreferred = normalizedPreferred ?? this.preferredConversationId;
 
-    this.inFlightReconcile = this.performReconcile(normalizedPreferred).finally(() => {
+    this.inFlightReconcile = this.performReconcile(effectivePreferred).finally(() => {
       this.inFlightReconcile = null;
     });
     return this.inFlightReconcile;

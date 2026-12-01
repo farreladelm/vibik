@@ -799,7 +799,7 @@ describe('Sidecar HTTP Server seam', () => {
       if (req.url === '/product.v1.ConversationService/ListConversations') {
         res.end(
           JSON.stringify({
-            conversations: [{ conversationId: 'conv-ls-1', runState: currentRunState }],
+            conversations: [{ id: 'conv-ls-1', state: { runState: currentRunState } }],
           }),
         );
         return;
@@ -807,8 +807,8 @@ describe('Sidecar HTTP Server seam', () => {
       if (req.url === '/product.v1.ConversationService/GetConversation') {
         res.end(
           JSON.stringify({
-            conversation: {
-              conversationId: body.conversationId,
+            id: body.conversationId,
+            state: {
               runState: currentRunState,
             },
           }),
