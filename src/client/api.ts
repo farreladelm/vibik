@@ -88,7 +88,16 @@ function jsonInit(method: string, body?: unknown): RequestInit {
  */
 export function createVibikClient(): VibikClient {
   return {
-    getState: () => requestJson<VibikStateResponse>('/api/state'),
+    getState: () => {
+      const conversationId =
+        typeof window !== 'undefined' && typeof window.sidecar?.conversationId === 'string'
+          ? window.sidecar.conversationId.trim()
+          : '';
+      const path = conversationId
+        ? `/api/state?conversationId=${encodeURIComponent(conversationId)}`
+        : '/api/state';
+      return requestJson<VibikStateResponse>(path);
+    },
     switchPuzzleType: (puzzleType) =>
       requestJson<VibikStateResponse>('/api/puzzle-type', jsonInit('POST', { puzzleType })),
     requestScramble: (puzzleType) =>

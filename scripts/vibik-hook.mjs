@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HOOK_HTTP_TIMEOUT_MS = 400;
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 function readRuntimeUrl(dataDir) {
   if (!dataDir) return null;
@@ -16,9 +18,17 @@ function readRuntimeUrl(dataDir) {
 }
 
 function resolveSidecarUrl() {
+  const hasConfiguredDataDir =
+    Boolean(process.env.PLUGIN_DATA?.trim()) ||
+    Boolean(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR?.trim());
+
+  const dataDirUrl = hasConfiguredDataDir
+    ? readRuntimeUrl(process.env.PLUGIN_DATA) ||
+      readRuntimeUrl(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR)
+    : readRuntimeUrl(join(PLUGIN_ROOT, '.vibik-data'));
+
   return (
-    readRuntimeUrl(process.env.PLUGIN_DATA) ||
-    readRuntimeUrl(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR) ||
+    dataDirUrl ||
     (typeof process.env.VIBIK_SIDECAR_URL === 'string' && process.env.VIBIK_SIDECAR_URL.trim().length > 0
       ? process.env.VIBIK_SIDECAR_URL.trim()
       : null)

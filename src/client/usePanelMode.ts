@@ -110,7 +110,7 @@ export function usePanelMode({
     return clearAutoShowTimeout;
   }, [agentRunState, clearAutoShowTimeout, panelMode, settings.autoShowDelayMs, settings.showMode, snoozed]);
 
-  // Active Timer -> Standby immediate hide when Idle (held while Settings drawer is open)
+  // Active Timer -> Standby immediate hide when Idle (held while hovered or interacting with controls)
   useEffect(() => {
     if (
       panelMode === 'Active Timer' &&
@@ -118,13 +118,13 @@ export function usePanelMode({
       timerState === 'Idle' &&
       settings.autoHideWhenIdle &&
       !pinnedInIdleCycleRef.current &&
-      !activeInteractions.has('settings-drawer')
+      !isPaused
     ) {
       transitionToStandby();
     }
   }, [
-    activeInteractions,
     agentRunState,
+    isPaused,
     panelMode,
     settings.autoHideWhenIdle,
     timerState,
@@ -147,6 +147,14 @@ export function usePanelMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.postSolveDelayMs]);
 
+  const pausePostSolveCountdown = useCallback(() => {
+    if (postSolveStartedAtRef.current !== null) {
+      const elapsed = Math.max(0, Date.now() - postSolveStartedAtRef.current);
+      postSolveRemainingMsRef.current = Math.max(0, postSolveRemainingMsRef.current - elapsed);
+    }
+    clearPostSolveTimeout();
+  }, [clearPostSolveTimeout]);
+
   // Post-Solve grace countdown (auto-hide to Standby when Idle, or settle to Idle when Busy/pinned)
   useEffect(() => {
     if (panelMode !== 'Active Timer' || timerState !== 'Post-Solve') {
@@ -158,14 +166,13 @@ export function usePanelMode({
       postSolveInitializedRef.current = true;
     }
 
-    const shouldAutoHide = agentRunState === 'Idle' && !pinnedInIdleCycleRef.current;
+    const shouldAutoHide =
+      agentRunState === 'Idle' &&
+      settings.autoHideWhenIdle &&
+      !pinnedInIdleCycleRef.current;
 
     if (isPaused) {
-      if (postSolveStartedAtRef.current !== null) {
-        const elapsed = Math.max(0, Date.now() - postSolveStartedAtRef.current);
-        postSolveRemainingMsRef.current = Math.max(0, postSolveRemainingMsRef.current - elapsed);
-      }
-      clearPostSolveTimeout();
+      pausePostSolveCountdown();
       return undefined;
     }
 
@@ -191,19 +198,15 @@ export function usePanelMode({
     postSolveStartedAtRef.current = Date.now();
     postSolveTimeoutRef.current = setTimeout(finishPostSolve, remainingMs);
 
-    return () => {
-      if (postSolveStartedAtRef.current !== null) {
-        const elapsed = Math.max(0, Date.now() - postSolveStartedAtRef.current);
-        postSolveRemainingMsRef.current = Math.max(0, postSolveRemainingMsRef.current - elapsed);
-      }
-      clearPostSolveTimeout();
-    };
+    return pausePostSolveCountdown;
   }, [
     agentRunState,
     clearPostSolveTimeout,
     isPaused,
     onPostSolveSettled,
     panelMode,
+    pausePostSolveCountdown,
+    settings.autoHideWhenIdle,
     settings.postSolveDelayMs,
     timerState,
     transitionToStandby,

@@ -7,12 +7,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
-import {
-  computeSessionStats,
-  formatDurationMs,
-  formatSolveTime,
-  formatStatValue,
-} from '../shared/stats.js';
+import { computeSessionStats, formatDurationMs, formatSolveTime } from '../shared/stats.js';
 import {
   DEFAULT_VIBIK_SETTINGS,
   PUZZLE_TYPES,
@@ -21,12 +16,14 @@ import {
   type Penalty,
   type PuzzleType,
   type Session,
-  type ShowMode,
   type Solve,
   type TimerState,
   type VibikSettings,
 } from '../shared/types.js';
 import type { VibikClient } from './api.js';
+import { PanelHeader, type SessionFormMode } from './PanelHeader.js';
+import { SettingsDrawer } from './SettingsDrawer.js';
+import { SolveHistory } from './SolveHistory.js';
 import { usePanelMode } from './usePanelMode.js';
 
 export { formatDurationMs };
@@ -50,7 +47,6 @@ function formatInspectionDisplay(inspectionElapsedMs: number): string {
 }
 
 export type HoldPhase = 'idle' | 'holding' | 'ready';
-type SessionFormMode = 'closed' | 'create' | 'rename';
 
 export interface VibikAppProps {
   client: VibikClient;
@@ -96,12 +92,6 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
   const [sessionPuzzleDraft, setSessionPuzzleDraft] = useState<PuzzleType>('3x3');
   const [historyExpanded, setHistoryExpanded] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-  const [autoShowDelayDraft, setAutoShowDelayDraft] = useState<string>(
-    String(DEFAULT_VIBIK_SETTINGS.autoShowDelayMs / 1000),
-  );
-  const [postSolveDelayDraft, setPostSolveDelayDraft] = useState<string>(
-    String(DEFAULT_VIBIK_SETTINGS.postSolveDelayMs / 1000),
-  );
 
   const timerStateRef = useRef<TimerState>(timerState);
   const holdPhaseRef = useRef<HoldPhase>(holdPhase);
@@ -200,11 +190,13 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
     setTimerState('Inspecting');
     setInspectionElapsedMs(0);
     setSettingsOpen(false);
+    setSessionFormMode('closed');
+    endInteraction('session-form');
 
     tickIntervalRef.current = setInterval(() => {
       setInspectionElapsedMs(Date.now() - inspectionStartedAtRef.current);
     }, INSPECTION_TICK_MS);
-  }, [clearHoldTimeout, clearTickInterval]);
+  }, [clearHoldTimeout, clearTickInterval, endInteraction]);
 
   const cancelInspection = useCallback(() => {
     if (timerStateRef.current !== 'Inspecting') return;
@@ -238,11 +230,13 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
     setTimerState('Running');
     setElapsedMs(0);
     setSettingsOpen(false);
+    setSessionFormMode('closed');
+    endInteraction('session-form');
 
     tickIntervalRef.current = setInterval(() => {
       setElapsedMs(Date.now() - startedAtRef.current);
     }, TICK_INTERVAL_MS);
-  }, [clearHoldTimeout, clearTickInterval]);
+  }, [clearHoldTimeout, clearTickInterval, endInteraction]);
 
   const stopTimer = useCallback(() => {
     clearTickInterval();
@@ -373,18 +367,11 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
       if (event.code !== 'Space') return;
       if (timerStateRef.current === 'Running') return;
 
-      if (timerStateRef.current === 'Inspecting') {
-        clearHoldTimeout();
-        const wasReady = holdPhaseRef.current === 'ready';
-        holdPhaseRef.current = 'idle';
-        setHoldPhase('idle');
-        if (wasReady) {
-          startTimer();
-        }
-        return;
-      }
-
-      if (inspectionEnabledRef.current && inspectionArmingRef.current) {
+      if (
+        timerStateRef.current !== 'Inspecting' &&
+        inspectionEnabledRef.current &&
+        inspectionArmingRef.current
+      ) {
         inspectionArmingRef.current = false;
         startInspection();
         return;
@@ -623,7 +610,8 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
       try {
         const res = await client.deleteSolve(solveId);
         setSolves(res.solves);
-        if (isLatest && timerState === 'Post-Solve') {
+        if (isLatest && timerStateRef.current === 'Post-Solve') {
+          timerStateRef.current = 'Idle';
           setTimerState('Idle');
           setElapsedMs(0);
         }
@@ -653,14 +641,6 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
     }
   }, [beginInteraction, endInteraction, settingsOpen]);
 
-  useEffect(() => {
-    setAutoShowDelayDraft(String(settings.autoShowDelayMs / 1000));
-  }, [settings.autoShowDelayMs]);
-
-  useEffect(() => {
-    setPostSolveDelayDraft(String(settings.postSolveDelayMs / 1000));
-  }, [settings.postSolveDelayMs]);
-
   const handleUpdateSettings = useCallback(
     (partial: Partial<VibikSettings>) => {
       setError(null);
@@ -680,28 +660,7 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
     [client],
   );
 
-  const handleDelayInputChange = useCallback(
-    (field: 'autoShowDelayMs' | 'postSolveDelayMs', rawValue: string) => {
-      if (field === 'autoShowDelayMs') {
-        setAutoShowDelayDraft(rawValue);
-      } else {
-        setPostSolveDelayDraft(rawValue);
-      }
-      if (rawValue.trim() === '') return;
-      const seconds = Number(rawValue);
-      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) return;
-      handleUpdateSettings({ [field]: Math.round(seconds * 1000) });
-    },
-    [handleUpdateSettings],
-  );
-
   const stats = useMemo(() => computeSessionStats(solves), [solves]);
-
-  const displayedSolves = useMemo(() => {
-    return [...solves]
-      .map((solve, idx) => ({ solve, number: idx + 1 }))
-      .reverse();
-  }, [solves]);
 
   const isTimingActive = timerState === 'Running' || timerState === 'Inspecting';
 
@@ -766,282 +725,45 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
       {...panelHoverProps}
     >
       <header className="vibik-header">
-        {panelMode === 'Standby' ? (
-          <div className="header-top-row">
-            <span className="standby-brand">Vibik</span>
-            <div className="header-badges">
-              <span
-                className={`agent-state-badge agent-${agentRunState.toLowerCase()}`}
-                data-testid="agent-run-state"
-                data-agent-run-state={agentRunState}
-                title="Agent Run State"
-              >
-                {agentRunState}
-              </span>
-              <button
-                type="button"
-                className={`snooze-toggle-btn${snoozed ? ' is-snoozed' : ''}`}
-                data-testid="snooze-toggle-btn"
-                aria-pressed={snoozed}
-                aria-label="Snooze auto-show"
-                onClick={toggleSnooze}
-              >
-                {snoozed ? 'Snoozed' : 'Snooze'}
-              </button>
-              <button
-                type="button"
-                className={`settings-toggle-btn${settingsOpen ? ' is-open' : ''}`}
-                data-testid="settings-toggle-btn"
-                aria-expanded={settingsOpen}
-                aria-label="Settings"
-                onClick={() => setSettingsOpen((prev) => !prev)}
-              >
-                Settings
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="header-top-row">
-              <div className="session-controls">
-                <select
-                  className="puzzle-type-select"
-                  aria-label="Puzzle Type"
-                  data-testid="puzzle-type-select"
-                  value={activePuzzleType}
-                  disabled={isTimingActive}
-                  onFocus={() => beginInteraction('puzzle-select')}
-                  onBlur={() => endInteraction('puzzle-select')}
-                  onChange={handlePuzzleTypeChange}
-                >
-                  {PUZZLE_TYPES.map((puzzleType) => (
-                    <option key={puzzleType} value={puzzleType}>
-                      {puzzleType}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="session-select"
-                  aria-label="Active Session"
-                  value={activeSession?.id ?? ''}
-                  disabled={isTimingActive}
-                  onFocus={() => beginInteraction('session-select')}
-                  onBlur={() => endInteraction('session-select')}
-                  onChange={(e) => {
-                    void handleSelectSession(e.target.value);
-                  }}
-                >
-                  {sessionsByPuzzle.map((group) => (
-                    <optgroup key={group.puzzleType} label={group.puzzleType}>
-                      {group.items.map((session) => (
-                        <option key={session.id} value={session.id}>
-                          {session.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <span className="session-badge" data-testid="session-badge">
-                  {activeSession ? activeSession.name : '3x3 Default'}
-                </span>
-              </div>
-              <div className="header-actions">
-                <button
-                  type="button"
-                  className="header-action-btn"
-                  aria-label="New Session"
-                  disabled={isTimingActive}
-                  onClick={handleOpenCreateSession}
-                >
-                  + New
-                </button>
-                <button
-                  type="button"
-                  className="header-action-btn"
-                  aria-label="Rename Session"
-                  disabled={!activeSession || isTimingActive}
-                  onClick={handleOpenRenameSession}
-                >
-                  Rename
-                </button>
-                <button
-                  type="button"
-                  className="header-action-btn danger"
-                  aria-label="Delete Session"
-                  disabled={!canDeleteActiveSession || isTimingActive}
-                  onClick={() => {
-                    void handleDeleteActiveSession();
-                  }}
-                >
-                  Delete
-                </button>
-                <div className="header-badges">
-                  <span
-                    className={`agent-state-badge agent-${agentRunState.toLowerCase()}`}
-                    data-testid="agent-run-state"
-                    data-agent-run-state={agentRunState}
-                    title="Agent Run State"
-                  >
-                    {agentRunState}
-                  </span>
-                  <span className="timer-state-badge" data-testid="timer-state">
-                    {timerState}
-                  </span>
-                  <button
-                    type="button"
-                    className={`snooze-toggle-btn${snoozed ? ' is-snoozed' : ''}`}
-                    data-testid="snooze-toggle-btn"
-                    aria-pressed={snoozed}
-                    aria-label="Snooze auto-show"
-                    onFocus={() => beginInteraction('snooze-toggle')}
-                    onBlur={() => endInteraction('snooze-toggle')}
-                    onClick={toggleSnooze}
-                  >
-                    {snoozed ? 'Snoozed' : 'Snooze'}
-                  </button>
-                  <button
-                    type="button"
-                    className={`settings-toggle-btn${settingsOpen ? ' is-open' : ''}`}
-                    data-testid="settings-toggle-btn"
-                    aria-expanded={settingsOpen}
-                    aria-label="Settings"
-                    disabled={isTimingActive}
-                    onClick={() => setSettingsOpen((prev) => !prev)}
-                  >
-                    Settings
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {sessionFormMode !== 'closed' ? (
-              <form className="session-form" onSubmit={(e) => void handleSubmitSessionForm(e)}>
-                <input
-                  type="text"
-                  className="session-input"
-                  aria-label={sessionFormMode === 'create' ? 'Session name' : 'Rename Session'}
-                  placeholder="Session name"
-                  value={sessionNameDraft}
-                  onChange={(e) => setSessionNameDraft(e.target.value)}
-                />
-                {sessionFormMode === 'create' ? (
-                  <select
-                    className="session-puzzle-select"
-                    aria-label="New Session Puzzle Type"
-                    value={sessionPuzzleDraft}
-                    onChange={(e) => setSessionPuzzleDraft(e.target.value as PuzzleType)}
-                  >
-                    {PUZZLE_TYPES.map((puzzleType) => (
-                      <option key={puzzleType} value={puzzleType}>
-                        {puzzleType}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                <button type="submit" className="session-form-submit">
-                  {sessionFormMode === 'create' ? 'Create' : 'Save'}
-                </button>
-                <button
-                  type="button"
-                  className="session-form-cancel"
-                  onClick={() => setSessionFormMode('closed')}
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : null}
-          </>
-        )}
+        <PanelHeader
+          panelMode={panelMode}
+          agentRunState={agentRunState}
+          timerState={timerState}
+          snoozed={snoozed}
+          settingsOpen={settingsOpen}
+          isTimingActive={isTimingActive}
+          activePuzzleType={activePuzzleType}
+          activeSession={activeSession}
+          sessionsByPuzzle={sessionsByPuzzle}
+          canDeleteActiveSession={canDeleteActiveSession}
+          sessionFormMode={sessionFormMode}
+          sessionNameDraft={sessionNameDraft}
+          sessionPuzzleDraft={sessionPuzzleDraft}
+          onToggleSnooze={toggleSnooze}
+          onToggleSettings={() => setSettingsOpen((prev) => !prev)}
+          onBeginInteraction={beginInteraction}
+          onEndInteraction={endInteraction}
+          onPuzzleTypeChange={handlePuzzleTypeChange}
+          onSelectSession={(sessionId) => {
+            void handleSelectSession(sessionId);
+          }}
+          onOpenCreateSession={handleOpenCreateSession}
+          onOpenRenameSession={handleOpenRenameSession}
+          onDeleteActiveSession={() => {
+            void handleDeleteActiveSession();
+          }}
+          onSessionNameDraftChange={setSessionNameDraft}
+          onSessionPuzzleDraftChange={setSessionPuzzleDraft}
+          onSubmitSessionForm={(e) => void handleSubmitSessionForm(e)}
+          onCloseSessionForm={() => setSessionFormMode('closed')}
+        />
 
         {settingsOpen ? (
-          <section className="settings-drawer" aria-label="Settings" data-testid="settings-drawer">
-            <div className="settings-drawer-header">
-              <span className="settings-drawer-title">Settings</span>
-              <button
-                type="button"
-                className="settings-close-btn"
-                aria-label="Close settings"
-                onClick={() => setSettingsOpen(false)}
-              >
-                Done
-              </button>
-            </div>
-            <div className="settings-grid">
-              <label className="setting-row">
-                <span className="setting-label">Auto-show mode</span>
-                <select
-                  className="setting-select"
-                  aria-label="Auto-show mode"
-                  data-testid="setting-show-mode"
-                  value={settings.showMode}
-                  onChange={(e) =>
-                    handleUpdateSettings({ showMode: e.target.value as ShowMode })
-                  }
-                >
-                  <option value="auto">Auto</option>
-                  <option value="manual">Manual</option>
-                </select>
-              </label>
-
-              <label className="setting-row">
-                <span className="setting-label">Auto-show delay (s)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  step={0.5}
-                  className="setting-number-input"
-                  aria-label="Auto-show delay (s)"
-                  data-testid="setting-auto-show-delay"
-                  value={autoShowDelayDraft}
-                  onChange={(e) => handleDelayInputChange('autoShowDelayMs', e.target.value)}
-                />
-              </label>
-
-              <label className="setting-row">
-                <span className="setting-label">Post-solve delay (s)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  step={0.5}
-                  className="setting-number-input"
-                  aria-label="Post-solve delay (s)"
-                  data-testid="setting-post-solve-delay"
-                  value={postSolveDelayDraft}
-                  onChange={(e) => handleDelayInputChange('postSolveDelayMs', e.target.value)}
-                />
-              </label>
-
-              <label className="setting-row setting-toggle-row">
-                <span className="setting-label">Auto-hide when idle</span>
-                <input
-                  type="checkbox"
-                  className="setting-checkbox"
-                  aria-label="Auto-hide when idle"
-                  data-testid="setting-auto-hide-idle"
-                  checked={settings.autoHideWhenIdle}
-                  onChange={(e) =>
-                    handleUpdateSettings({ autoHideWhenIdle: e.target.checked })
-                  }
-                />
-              </label>
-
-              <label className="setting-row setting-toggle-row">
-                <span className="setting-label">WCA 15s inspection</span>
-                <input
-                  type="checkbox"
-                  className="setting-checkbox"
-                  aria-label="WCA 15s inspection"
-                  data-testid="setting-inspection-enabled"
-                  checked={settings.inspectionEnabled}
-                  onChange={(e) =>
-                    handleUpdateSettings({ inspectionEnabled: e.target.checked })
-                  }
-                />
-              </label>
-            </div>
-          </section>
+          <SettingsDrawer
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onClose={() => setSettingsOpen(false)}
+          />
         ) : null}
       </header>
 
@@ -1178,75 +900,18 @@ export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) 
             ) : null}
           </section>
 
-          <footer className="vibik-footer">
-            <div className="stats-strip" aria-label="Session Statistics">
-              <div className="stat-item">
-                <span className="stat-label">Best</span>
-                <span className="stat-value" data-testid="stat-best">
-                  {formatStatValue(stats.best)}
-                </span>
-              </div>
-              <div className="stat-item">
-                <span className="stat-label">Ao5</span>
-                <span className="stat-value" data-testid="stat-ao5">
-                  {formatStatValue(stats.ao5)}
-                </span>
-              </div>
-              <div className="stat-item">
-                <span className="stat-label">Ao12</span>
-                <span className="stat-value" data-testid="stat-ao12">
-                  {formatStatValue(stats.ao12)}
-                </span>
-              </div>
-            </div>
-
-            <div className="footer-meta-row">
-              <span data-testid="solve-count">Solves: {solves.length}</span>
-              <button
-                type="button"
-                className="history-toggle-btn"
-                data-testid="history-toggle-btn"
-                aria-expanded={historyExpanded}
-                onFocus={() => beginInteraction('history-toggle')}
-                onBlur={() => endInteraction('history-toggle')}
-                onClick={() => setHistoryExpanded((prev) => !prev)}
-              >
-                {historyExpanded ? 'Hide History' : `History (${solves.length})`}
-              </button>
-            </div>
-
-            {historyExpanded ? (
-              <div className="solve-history-panel">
-                {displayedSolves.length === 0 ? (
-                  <p className="history-empty">No Solves recorded in this Session yet.</p>
-                ) : (
-                  <ul className="solve-history-list" data-testid="solve-history-list">
-                    {displayedSolves.map(({ solve, number }) => (
-                      <li key={solve.id} className="solve-history-item">
-                        <span className="solve-history-index">#{number}</span>
-                        <span className="solve-history-time">{formatSolveTime(solve)}</span>
-                        <span className="solve-history-scramble" title={solve.scramble}>
-                          {solve.scramble}
-                        </span>
-                        <button
-                          type="button"
-                          className="solve-history-delete-btn"
-                          aria-label={`Delete solve #${number}`}
-                          data-testid={`delete-solve-${solve.id}`}
-                          disabled={isTimingActive}
-                          onClick={() => {
-                            void handleDeleteSolve(solve.id);
-                          }}
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ) : null}
-          </footer>
+          <SolveHistory
+            stats={stats}
+            solves={solves}
+            expanded={historyExpanded}
+            isTimingActive={isTimingActive}
+            onToggleExpanded={() => setHistoryExpanded((prev) => !prev)}
+            onDeleteSolve={(solveId) => {
+              void handleDeleteSolve(solveId);
+            }}
+            onBeginInteraction={beginInteraction}
+            onEndInteraction={endInteraction}
+          />
         </>
       )}
     </div>

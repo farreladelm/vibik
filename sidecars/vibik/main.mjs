@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createVibikServer } from '../../dist/server/index.js';
+import { createVibikServer, MIME_TYPES } from '../../dist/server/index.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 const repoRoot = join(__dirname, '..', '..');
 const staticDir = join(repoRoot, 'dist', 'client');
 const dataDir =
@@ -11,14 +12,87 @@ const dataDir =
   process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ||
   join(repoRoot, '.vibik-data');
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-};
+export const API_ROUTES = [
+  { method: 'GET', pattern: '/api/state', forwardQuery: true },
+  { method: 'PATCH', pattern: '/api/settings', hasBody: true },
+  { method: 'POST', pattern: '/api/puzzle-type', hasBody: true },
+  { method: 'POST', pattern: '/api/scramble', hasBody: true },
+  { method: 'POST', pattern: '/api/sessions', hasBody: true },
+  {
+    method: 'POST',
+    pattern: '/api/sessions/:id/activate',
+    basePath: '/api/sessions',
+    suffix: '/activate',
+    hasBody: true,
+  },
+  { method: 'PATCH', pattern: '/api/sessions/:id', basePath: '/api/sessions', hasBody: true },
+  { method: 'DELETE', pattern: '/api/sessions/:id', basePath: '/api/sessions' },
+  { method: 'POST', pattern: '/api/solves', hasBody: true },
+  { method: 'PATCH', pattern: '/api/solves/:id', basePath: '/api/solves', hasBody: true },
+  { method: 'DELETE', pattern: '/api/solves/:id', basePath: '/api/solves' },
+  { method: 'POST', pattern: '/api/hooks/agent-event', hasBody: true },
+];
+
+export function resolveForwardPath(fallbackPath, req, data, forwardQuery = false) {
+  let resolvedPath = fallbackPath;
+  let search = '';
+
+  if (req && typeof req.path === 'string' && req.path.startsWith('/api/')) {
+    const queryIdx = req.path.indexOf('?');
+    if (queryIdx >= 0) {
+      resolvedPath = req.path.slice(0, queryIdx);
+      search = req.path.slice(queryIdx);
+    } else {
+      resolvedPath = req.path;
+    }
+  } else if (req && typeof req.url === 'string') {
+    try {
+      const parsed = new URL(req.url, 'http://localhost');
+      resolvedPath = parsed.pathname;
+      search = parsed.search;
+    } catch {
+      // ignore invalid URL and fall back
+    }
+  }
+
+  if (!search && req && typeof req.url === 'string') {
+    try {
+      search = new URL(req.url, 'http://localhost').search;
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  if (forwardQuery && !search) {
+    const querySource =
+      req && req.query && typeof req.query === 'object'
+        ? req.query
+        : data && typeof data === 'object' && !Array.isArray(data)
+          ? data
+          : null;
+    if (querySource) {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(querySource)) {
+        if (
+          typeof value === 'string' ||
+          typeof value === 'number' ||
+          typeof value === 'boolean'
+        ) {
+          const str = String(value);
+          if (str.length > 0) {
+            params.set(key, str);
+          }
+        }
+      }
+      const qs = params.toString();
+      if (qs) {
+        search = `?${qs}`;
+      }
+    }
+  }
+
+  return `${resolvedPath}${search}`;
+}
 
 function collectFiles(dir) {
   if (!existsSync(dir)) return [];
@@ -74,75 +148,19 @@ async function main() {
       app.api(`/${rel}`, () => new Response(readFileSync(filePath), { contentType }), 'GET');
     }
 
-    const resolveForwardPath = (fallbackPath, req) => {
-      if (req && typeof req.path === 'string' && req.path.startsWith('/api/')) {
-        return req.path;
-      }
-      if (req && typeof req.url === 'string') {
-        try {
-          return new URL(req.url, 'http://localhost').pathname;
-        } catch {
-          // ignore invalid URL and fall back
-        }
-      }
-      return fallbackPath;
-    };
-
-    app.api('/api/state', () => forward('GET', '/api/state'), 'GET');
-    app.api('/api/settings', (data) => forward('PATCH', '/api/settings', data), 'PATCH');
-    app.api('/api/puzzle-type', (data) => forward('POST', '/api/puzzle-type', data), 'POST');
-    app.api('/api/scramble', (data) => forward('POST', '/api/scramble', data), 'POST');
-    app.api('/api/sessions', (data) => forward('POST', '/api/sessions', data), 'POST');
-    app.api(
-      '/api/sessions/:id/activate',
-      (data, req) =>
-        forward(
-          'POST',
-          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}/activate`, req),
-          data,
-        ),
-      'POST',
-    );
-    app.api(
-      '/api/sessions/:id',
-      (data, req) =>
-        forward(
-          'PATCH',
-          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
-          data,
-        ),
-      'PATCH',
-    );
-    app.api(
-      '/api/sessions/:id',
-      (data, req) =>
-        forward(
-          'DELETE',
-          resolveForwardPath(`/api/sessions/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
-        ),
-      'DELETE',
-    );
-    app.api('/api/solves', (data) => forward('POST', '/api/solves', data), 'POST');
-    app.api(
-      '/api/solves/:id',
-      (data, req) =>
-        forward(
-          'PATCH',
-          resolveForwardPath(`/api/solves/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
-          data,
-        ),
-      'PATCH',
-    );
-    app.api(
-      '/api/solves/:id',
-      (data, req) =>
-        forward(
-          'DELETE',
-          resolveForwardPath(`/api/solves/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}`, req),
-        ),
-      'DELETE',
-    );
-    app.api('/api/hooks/agent-event', (data) => forward('POST', '/api/hooks/agent-event', data), 'POST');
+    for (const route of API_ROUTES) {
+      app.api(
+        route.pattern,
+        (data, req) => {
+          const fallbackPath = route.basePath
+            ? `${route.basePath}/${encodeURIComponent(req?.params?.id ?? data?.id ?? '')}${route.suffix ?? ''}`
+            : route.pattern;
+          const targetPath = resolveForwardPath(fallbackPath, req, data, route.forwardQuery);
+          return forward(route.method, targetPath, route.hasBody ? data : undefined);
+        },
+        route.method,
+      );
+    }
 
     app.run();
     return;
@@ -154,7 +172,18 @@ async function main() {
   console.log(`[vibik] standalone sidecar listening at ${bound.url} (dataDir: ${dataDir})`);
 }
 
-main().catch((err) => {
-  console.error('[vibik] fatal startup error:', err);
-  process.exitCode = 1;
-});
+const isEntrypoint = (() => {
+  if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(__filename);
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntrypoint) {
+  main().catch((err) => {
+    console.error('[vibik] fatal startup error:', err);
+    process.exitCode = 1;
+  });
+}

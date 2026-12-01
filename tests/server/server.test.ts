@@ -1132,4 +1132,137 @@ describe('Sidecar HTTP Server seam', () => {
       inspectionEnabled: true,
     });
   });
+
+  it('prioritizes GET /api/state?conversationId=... via GetConversation before falling back to ListConversations', async () => {
+    const dataDir = makeTempDataDir();
+    const calls: string[] = [];
+    let paneConversation: ConversationSummary | null = {
+      id: 'conv-pane',
+      runState: 'RUN_STATE_IDLE',
+    };
+    const otherConversations: ConversationSummary[] = [
+      { id: 'conv-other', runState: 'RUN_STATE_IDLE' },
+    ];
+
+    const conversationService: ConversationServiceClient = {
+      async getConversation(conversationId) {
+        calls.push(`get:${conversationId}`);
+        if (conversationId === 'conv-pane') return paneConversation;
+        return otherConversations.find((c) => c.id === conversationId) ?? null;
+      },
+      async listConversations() {
+        calls.push('list');
+        return paneConversation ? [...otherConversations, paneConversation] : otherConversations;
+      },
+    };
+
+    const server = createVibikServer({
+      dataDir,
+      port: 0,
+      conversationService,
+      reconcileIntervalMs: 0,
+    });
+    servers.push(server);
+    const { url } = await server.start();
+
+    // When conv-pane is Idle and conv-other is Running, GetConversation(conv-pane) runs first, then falls back to ListConversations
+    otherConversations[0] = { id: 'conv-other', runState: 'RUN_STATE_RUNNING' };
+    calls.length = 0;
+    const fallbackRes = await (await fetch(`${url}/api/state?conversationId=conv-pane`)).json();
+    expect(calls[0]).toBe('get:conv-pane');
+    expect(calls).toContain('list');
+    expect(fallbackRes.agentRunState).toBe('Busy');
+
+    // When conv-pane is Running, GetConversation(conv-pane) resolves immediately without calling ListConversations
+    paneConversation = { id: 'conv-pane', runState: 'RUN_STATE_RUNNING' };
+    calls.length = 0;
+    const busyRes = await (await fetch(`${url}/api/state?conversationId=conv-pane`)).json();
+    expect(busyRes.agentRunState).toBe('Busy');
+    expect(calls).toEqual(['get:conv-pane']);
+  });
+
+  it('falls back to <plugin-root>/.vibik-data/runtime.json in scripts/vibik-hook.mjs when PLUGIN_DATA and ANTIGRAVITY_EXECUTABLE_DATA_DIR are unset', async () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..');
+    const pluginRoot = makeTempDataDir();
+    const fallbackDataDir = join(pluginRoot, '.vibik-data');
+    mkdirSync(join(pluginRoot, 'scripts'), { recursive: true });
+    mkdirSync(fallbackDataDir, { recursive: true });
+    writeFileSync(
+      join(pluginRoot, 'scripts', 'vibik-hook.mjs'),
+      readFileSync(join(repoRoot, 'scripts', 'vibik-hook.mjs'), 'utf8'),
+      'utf8',
+    );
+
+    const server = createVibikServer({ dataDir: fallbackDataDir, port: 0 });
+    servers.push(server);
+    const { url } = await server.start();
+
+    const env = { ...process.env };
+    delete env.PLUGIN_DATA;
+    delete env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    delete env.VIBIK_SIDECAR_URL;
+
+    const hookResult = await new Promise<{ code: number | null; stdout: string }>((resolvePromise) => {
+      const child = spawn(process.execPath, [join(pluginRoot, 'scripts', 'vibik-hook.mjs')], {
+        cwd: pluginRoot,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+      });
+      child.on('close', (code) => {
+        resolvePromise({ code, stdout: stdout.trim() });
+      });
+      child.stdin.end(
+        JSON.stringify({ conversationId: 'conv-fallback', hookEventName: 'PreInvocation' }),
+      );
+    });
+
+    expect(hookResult.code).toBe(0);
+    expect(hookResult.stdout).toBe('{}');
+    expect((await (await fetch(`${url}/api/state`)).json()).agentRunState).toBe('Busy');
+  });
+
+  it('forwards /api/state query string parameters in sidecars/vibik/main.mjs and rejects malformed JSON bodies with 400', async () => {
+    // @ts-expect-error ESM sidecar entrypoint has no .d.ts declaration
+    const { resolveForwardPath } = (await import('../../sidecars/vibik/main.mjs')) as {
+      resolveForwardPath: (
+        fallbackPath: string,
+        req?: Record<string, unknown>,
+        data?: Record<string, unknown>,
+        forwardQuery?: boolean,
+      ) => string;
+    };
+
+    expect(
+      resolveForwardPath('/api/state', { url: '/api/state?conversationId=conv-1' }, undefined, true),
+    ).toBe('/api/state?conversationId=conv-1');
+    expect(
+      resolveForwardPath(
+        '/api/state',
+        { path: '/api/state', query: { conversationId: 'conv-2' } },
+        undefined,
+        true,
+      ),
+    ).toBe('/api/state?conversationId=conv-2');
+    expect(
+      resolveForwardPath('/api/state', { path: '/api/state' }, { conversationId: 'conv/3' }, true),
+    ).toBe('/api/state?conversationId=conv%2F3');
+    expect(resolveForwardPath('/api/state', undefined, {}, true)).toBe('/api/state');
+
+    const dataDir = makeTempDataDir();
+    const server = createVibikServer({ dataDir, port: 0 });
+    servers.push(server);
+    const { url } = await server.start();
+
+    const badJson = await fetch(`${url}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    expect(badJson.status).toBe(400);
+    expect(await badJson.json()).toEqual({ error: 'Invalid JSON body' });
+  });
 });
