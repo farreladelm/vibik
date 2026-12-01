@@ -1,6 +1,6 @@
 # Vibik — Antigravity Rubik's Cube Timer Sidecar Plugin
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 

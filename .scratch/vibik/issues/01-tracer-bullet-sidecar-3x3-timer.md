@@ -4,11 +4,15 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Project builds cleanly (TypeScript typecheck + Vite bundle) and runs Vitest suites for both the Sidecar HTTP Server seam and the Panel UI seam
-- [ ] Antigravity 2.0 plugin and sidecar configuration declare an `aux_pane` web UI served by the local Node.js sidecar process
-- [ ] Sidecar HTTP server serves the bundled UI and exposes endpoints to fetch initial state, request a 3x3 WCA-standard offline **Scramble**, and record a **Solve**
-- [ ] Holding `Spacebar` for ~300 ms shows ready feedback, releasing transitions **Timer State** to `Running`, and pressing any key (or clicking the fallback control) stops the timer, records the **Solve**, and loads a new 3x3 **Scramble**
-- [ ] Recorded **Solves** persist atomically in `${PLUGIN_DATA}` and survive sidecar server restarts
-- [ ] Integration tests cover both testing seams (HTTP server + Panel UI) for the end-to-end 3x3 solve flow
+- [x] Project builds cleanly (TypeScript typecheck + Vite bundle) and runs Vitest suites for both the Sidecar HTTP Server seam and the Panel UI seam
+- [x] Antigravity 2.0 plugin and sidecar configuration declare an `aux_pane` web UI served by the local Node.js sidecar process
+- [x] Sidecar HTTP server serves the bundled UI and exposes endpoints to fetch initial state, request a 3x3 WCA-standard offline **Scramble**, and record a **Solve**
+- [x] Holding `Spacebar` for ~300 ms shows ready feedback, releasing transitions **Timer State** to `Running`, and pressing any key (or clicking the fallback control) stops the timer, records the **Solve**, and loads a new 3x3 **Scramble**
+- [x] Recorded **Solves** persist atomically in `${PLUGIN_DATA}` and survive sidecar server restarts
+- [x] Integration tests cover both testing seams (HTTP server + Panel UI) for the end-to-end 3x3 solve flow
+
+## Comments
+
+- Implemented on `ticket/01-tracer-bullet` (`21e7bee`) and merged into integration branch `feat/vibik`.
