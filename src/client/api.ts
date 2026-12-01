@@ -11,6 +11,8 @@ import type {
   RenameSessionRequest,
   RenameSessionResponse,
   ScrambleResponse,
+  UpdateSettingsRequest,
+  UpdateSettingsResponse,
   UpdateSolvePenaltyResponse,
   VibikStateResponse,
 } from '../shared/types.js';
@@ -40,6 +42,7 @@ export interface VibikClient {
   activateSession: (id: string) => Promise<VibikStateResponse>;
   updateSolvePenalty: (id: string, penalty: Penalty) => Promise<UpdateSolvePenaltyResponse>;
   deleteSolve: (id: string) => Promise<DeleteSolveResponse>;
+  updateSettings: (partial: UpdateSettingsRequest) => Promise<UpdateSettingsResponse>;
   subscribeAgentState: (
     eventsUrl: string | undefined,
     onChange: (event: AgentStateEvent) => void,
@@ -118,6 +121,8 @@ export function createVibikClient(): VibikClient {
       requestJson<DeleteSolveResponse>(`/api/solves/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+    updateSettings: (partial) =>
+      requestJson<UpdateSettingsResponse>('/api/settings', jsonInit('PATCH', partial)),
     subscribeAgentState: (eventsUrl, onChange) => {
       if (typeof EventSource === 'undefined') {
         return () => {};

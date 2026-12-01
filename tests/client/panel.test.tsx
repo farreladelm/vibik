@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createVibikClient, type AgentStateEvent, type VibikClient } from '../../src/client/api.js';
 import { VibikApp } from '../../src/client/VibikApp.js';
 import {
+  DEFAULT_VIBIK_SETTINGS,
   PUZZLE_TYPES,
   type CreateSessionRequest,
   type CreateSessionResponse,
@@ -19,7 +20,10 @@ import {
   type ScrambleResponse,
   type Session,
   type Solve,
+  type UpdateSettingsRequest,
+  type UpdateSettingsResponse,
   type UpdateSolvePenaltyResponse,
+  type VibikSettings,
   type VibikStateResponse,
 } from '../../src/shared/types.js';
 
@@ -35,6 +39,7 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
   let activeSession: Session = defaultSessions[0];
   let sessions: Session[] = [...defaultSessions];
   let solvesBySession: Record<string, Solve[]> = {};
+  let settings: VibikSettings = { ...DEFAULT_VIBIK_SETTINGS };
   let currentScramble = "R U R' U' F2 L D' B2 R2 U";
   let solveSeq = 1;
   let sessionSeq = defaultSessions.length + 1;
@@ -138,6 +143,10 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
         deletedId: id,
         solves: [...updatedList],
       };
+    }),
+    updateSettings: vi.fn(async (partial: UpdateSettingsRequest): Promise<UpdateSettingsResponse> => {
+      settings = { ...settings, ...partial };
+      return { settings: { ...settings } };
     }),
     subscribeAgentState: vi.fn(() => () => {}),
     ...overrides,
@@ -1393,5 +1402,328 @@ describe('Panel UI seam', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('opens Settings drawer from header, persists setting changes, pauses Post-Solve auto-hide while open, and immediately updates Panel Mode behavior', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+    const updateSettingsSpy = vi.spyOn(client, 'updateSettings');
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    // Open Settings from Standby header
+    const settingsBtn = screen.getByTestId('settings-toggle-btn');
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
+    act(() => {
+      fireEvent.click(settingsBtn);
+    });
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('settings-drawer')).toBeInTheDocument();
+
+    // Switch showMode to manual and set postSolveDelayMs to 0s
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/auto-show mode/i), {
+        target: { value: 'manual' },
+      });
+      await Promise.resolve();
+    });
+    expect(updateSettingsSpy).toHaveBeenCalledWith({ showMode: 'manual' });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/post-solve delay/i), {
+        target: { value: '0' },
+      });
+      await Promise.resolve();
+    });
+    expect(updateSettingsSpy).toHaveBeenCalledWith({ postSolveDelayMs: 0 });
+
+    // Close Settings -> Agent becomes Busy, manual mode prevents auto-show
+    act(() => {
+      fireEvent.click(settingsBtn);
+    });
+    expect(screen.queryByTestId('settings-drawer')).not.toBeInTheDocument();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    // Switch back to auto mode and autoShowDelayMs = 1s while Agent is Busy -> auto-shows after 1000ms
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/auto-show delay/i), {
+        target: { value: '1' },
+      });
+      fireEvent.change(screen.getByLabelText(/auto-show mode/i), {
+        target: { value: 'auto' },
+      });
+      await Promise.resolve();
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Configure postSolveDelayMs = 2s, start a Solve, Agent goes Idle mid-solve, stop Solve, and verify Settings drawer pauses Post-Solve auto-hide
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/post-solve delay/i), {
+        target: { value: '2' },
+      });
+      await Promise.resolve();
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    // Open Settings during Post-Solve -> pauses auto-hide even past 2000ms
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Toggle Auto-hide when idle off & back on, then set postSolveDelayMs to 0s and close Settings -> immediately transitions to Standby
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText(/auto-hide when idle/i));
+      await Promise.resolve();
+    });
+    expect(updateSettingsSpy).toHaveBeenCalledWith({ autoHideWhenIdle: false });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText(/auto-hide when idle/i));
+      await Promise.resolve();
+    });
+    expect(updateSettingsSpy).toHaveBeenCalledWith({ autoHideWhenIdle: true });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/post-solve delay/i), {
+        target: { value: '0' },
+      });
+      await Promise.resolve();
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('supports WCA 15s inspection countdown when enabled, keeps Active Timer if Agent becomes Idle mid-inspection, and records a clean Solve when started under 15s', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T10:20:00.000Z'));
+
+    // Enable WCA 15s inspection in Settings
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText(/wca 15s inspection/i));
+      await Promise.resolve();
+    });
+    expect(client.updateSettings).toHaveBeenCalledWith({ inspectionEnabled: true });
+    act(() => {
+      fireEvent.click(screen.getByTestId('settings-toggle-btn'));
+    });
+
+    // Agent becomes Busy -> auto-show Active Timer
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Short Spacebar press + release from Idle enters Inspecting at 15s
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(50);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('15');
+
+    // Agent goes Idle mid-inspection -> panel MUST remain in Active Timer
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('10');
+
+    // Short tap during Inspecting does NOT start Running
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(150);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+
+    // Hold >= 300ms and release (< 15s total) starts Running
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+    });
+    expect(screen.getByTestId('timer-surface')).toHaveAttribute('data-hold-phase', 'ready');
+    act(() => {
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    act(() => {
+      vi.advanceTimersByTime(2150);
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.recordSolve).toHaveBeenCalledWith({
+      scramble: "R U R' U' F2 L D' B2 R2 U",
+      durationMs: 2150,
+    });
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('2.15');
+  });
+
+  it('applies automatic +2 penalty for 15-17s inspection overrun and DNF past 17s', async () => {
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { inspectionEnabled: true },
+      })),
+    });
+
+    await renderActiveTimer(client);
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T10:30:00.000Z'));
+
+    // First inspection: overrun to 15.5s -> +2 penalty
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+
+    act(() => {
+      vi.advanceTimersByTime(15200);
+    });
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('+2');
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.recordSolve).toHaveBeenNthCalledWith(1, {
+      scramble: "R U R' U' F2 L D' B2 R2 U",
+      durationMs: 3000,
+      penalty: '+2',
+    });
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('5.00+');
+
+    // Second inspection from Post-Solve: overrun past 17s -> DNF penalty
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+
+    act(() => {
+      vi.advanceTimersByTime(17000);
+    });
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('DNF');
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.recordSolve).toHaveBeenNthCalledWith(2, {
+      scramble: "L2 B2 U' R2 D F2 R' U2 L",
+      durationMs: 2500,
+      penalty: 'DNF',
+    });
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('DNF');
   });
 });

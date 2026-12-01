@@ -16,8 +16,11 @@ import {
   type ScrambleRequest,
   type ScrambleResponse,
   type SwitchPuzzleTypeRequest,
+  type UpdateSettingsRequest,
+  type UpdateSettingsResponse,
   type UpdateSolvePenaltyRequest,
   type UpdateSolvePenaltyResponse,
+  type VibikSettings,
   type VibikStateResponse,
 } from '../shared/types.js';
 import { AgentStateTracker, type AgentHookEvent, type AgentStateSnapshot } from './agent-tracker.js';
@@ -26,7 +29,7 @@ import {
   type ConversationServiceClient,
 } from './conversation-service.js';
 import { generateScramble, isSupportedPuzzleType } from './scramble.js';
-import { VibikStore, writeJsonAtomic } from './store.js';
+import { MAX_SETTING_DELAY_MS, VibikStore, writeJsonAtomic } from './store.js';
 
 const DEFAULT_RECONCILE_INTERVAL_MS = 3000;
 
@@ -94,6 +97,64 @@ export interface VibikServer {
   getUrl: () => string | null;
 }
 
+function validateSettingsPatch(raw: unknown): { ok: true; patch: Partial<VibikSettings> } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Settings payload must be a JSON object' };
+  }
+  const body = raw as Record<string, unknown>;
+  const patch: Partial<VibikSettings> = {};
+  const allowedKeys = new Set([
+    'showMode',
+    'autoShowDelayMs',
+    'postSolveDelayMs',
+    'autoHideWhenIdle',
+    'inspectionEnabled',
+  ]);
+
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, error: `Unknown setting: ${key}` };
+    }
+  }
+
+  if ('showMode' in body) {
+    if (body.showMode !== 'auto' && body.showMode !== 'manual') {
+      return { ok: false, error: 'showMode must be "auto" or "manual"' };
+    }
+    patch.showMode = body.showMode;
+  }
+
+  for (const delayKey of ['autoShowDelayMs', 'postSolveDelayMs'] as const) {
+    if (delayKey in body) {
+      const value = body[delayKey];
+      if (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > MAX_SETTING_DELAY_MS
+      ) {
+        return {
+          ok: false,
+          error: `${delayKey} must be a finite number between 0 and ${MAX_SETTING_DELAY_MS}`,
+        };
+      }
+      patch[delayKey] = Math.round(value);
+    }
+  }
+
+  for (const boolKey of ['autoHideWhenIdle', 'inspectionEnabled'] as const) {
+    if (boolKey in body) {
+      const value = body[boolKey];
+      if (typeof value !== 'boolean') {
+        return { ok: false, error: `${boolKey} must be a boolean` };
+      }
+      patch[boolKey] = value;
+    }
+  }
+
+  return { ok: true, patch };
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -150,6 +211,7 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
       currentScramble,
       agentRunState: agentSnapshot.agentRunState,
       eventsUrl: boundUrl ? `${boundUrl}/api/events` : '/api/events',
+      settings: snapshot.settings,
       stats: computeSessionStats(snapshot.solves),
     };
   };
@@ -191,6 +253,27 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
         await agentTracker.reconcile();
       }
       sendJson(res, 200, buildStateResponse());
+      return;
+    }
+
+    if (method === 'PATCH' && url.pathname === '/api/settings') {
+      let rawBody: UpdateSettingsRequest;
+      try {
+        rawBody = (await readJsonBody(req)) as UpdateSettingsRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      const validation = validateSettingsPatch(rawBody);
+      if (!validation.ok) {
+        sendJson(res, 400, { error: validation.error });
+        return;
+      }
+
+      const settings = store.updateSettings(validation.patch);
+      const payload: UpdateSettingsResponse = { settings };
+      sendJson(res, 200, payload);
       return;
     }
 
