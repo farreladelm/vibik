@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  DEFAULT_VIBIK_SETTINGS,
   PUZZLE_TYPES,
   type AgentRunState,
+  type PanelMode,
   type PuzzleType,
   type Session,
   type Solve,
   type TimerState,
+  type VibikSettings,
 } from '../shared/types.js';
 import type { VibikClient } from './api.js';
+import { usePanelMode } from './usePanelMode.js';
 
 const HOLD_READY_MS = 300;
 const TICK_INTERVAL_MS = 16;
@@ -16,6 +20,7 @@ export type HoldPhase = 'idle' | 'holding' | 'ready';
 
 export interface VibikAppProps {
   client: VibikClient;
+  settings?: Partial<VibikSettings>;
 }
 
 /**
@@ -45,25 +50,36 @@ function isInteractiveInput(target: EventTarget | null): boolean {
 /**
  * Root Vibik aux_pane panel application.
  */
-export function VibikApp({ client }: VibikAppProps) {
+export function VibikApp({ client, settings: settingsOverride }: VibikAppProps) {
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [currentScramble, setCurrentScramble] = useState<string>('');
   const [solves, setSolves] = useState<Solve[]>([]);
   const [agentRunState, setAgentRunState] = useState<AgentRunState>('Idle');
+  const [serverSettings, setServerSettings] = useState<Partial<VibikSettings>>({});
   const [timerState, setTimerState] = useState<TimerState>('Idle');
   const [holdPhase, setHoldPhase] = useState<HoldPhase>('idle');
   const [elapsedMs, setElapsedMs] = useState<number>(0);
   const [copied, setCopied] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const settings = useMemo<VibikSettings>(
+    () => ({
+      ...DEFAULT_VIBIK_SETTINGS,
+      ...serverSettings,
+      ...settingsOverride,
+    }),
+    [serverSettings, settingsOverride],
+  );
+
   const timerStateRef = useRef<TimerState>(timerState);
   const holdPhaseRef = useRef<HoldPhase>(holdPhase);
+  const panelModeRef = useRef<PanelMode>('Standby');
   const scrambleRef = useRef<string>(currentScramble);
   const startedAtRef = useRef<number>(0);
   const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const justStoppedRef = useRef<boolean>(false);
+  const stoppedKeyCodeRef = useRef<string | null>(null);
 
   timerStateRef.current = timerState;
   holdPhaseRef.current = holdPhase;
@@ -90,6 +106,42 @@ export function VibikApp({ client }: VibikAppProps) {
     }
     setCopied(false);
   }, []);
+
+  const handleEnterStandby = useCallback(() => {
+    clearHoldTimeout();
+    clearTickInterval();
+    stoppedKeyCodeRef.current = null;
+    holdPhaseRef.current = 'idle';
+    timerStateRef.current = 'Idle';
+    setHoldPhase('idle');
+    setTimerState('Idle');
+    setElapsedMs(0);
+  }, [clearHoldTimeout, clearTickInterval]);
+
+  const handlePostSolveSettled = useCallback(() => {
+    if (timerStateRef.current === 'Post-Solve') {
+      timerStateRef.current = 'Idle';
+      setTimerState('Idle');
+    }
+  }, []);
+
+  const {
+    panelMode,
+    snoozed,
+    openTimerManually,
+    toggleSnooze,
+    beginInteraction,
+    endInteraction,
+    panelHoverProps,
+  } = usePanelMode({
+    agentRunState,
+    timerState,
+    settings,
+    onEnterStandby: handleEnterStandby,
+    onPostSolveSettled: handlePostSolveSettled,
+  });
+
+  panelModeRef.current = panelMode;
 
   const startTimer = useCallback(() => {
     clearHoldTimeout();
@@ -140,6 +192,9 @@ export function VibikApp({ client }: VibikAppProps) {
         setCurrentScramble(state.currentScramble);
         setSolves(state.solves);
         setAgentRunState(state.agentRunState);
+        if (state.settings) {
+          setServerSettings(state.settings);
+        }
         unsubscribe = client.subscribeAgentState(state.eventsUrl, (event) => {
           if (!cancelled) {
             setAgentRunState(event.agentRunState);
@@ -158,17 +213,19 @@ export function VibikApp({ client }: VibikAppProps) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (panelModeRef.current !== 'Active Timer') return;
       if (isInteractiveInput(event.target)) return;
       if (event.repeat) return;
 
       if (timerStateRef.current === 'Running') {
         event.preventDefault();
-        justStoppedRef.current = true;
+        stoppedKeyCodeRef.current = event.code;
         stopTimer();
         return;
       }
 
-      if (event.code === 'Space' && !justStoppedRef.current) {
+      if (event.code === 'Space' && stoppedKeyCodeRef.current !== 'Space') {
+        stoppedKeyCodeRef.current = null;
         if (holdPhaseRef.current !== 'idle') return;
         event.preventDefault();
         holdPhaseRef.current = 'holding';
@@ -183,11 +240,12 @@ export function VibikApp({ client }: VibikAppProps) {
     };
 
     const handleKeyUp = (event: KeyboardEvent) => {
+      if (panelModeRef.current !== 'Active Timer') return;
       if (event.code === 'Space' && !isInteractiveInput(event.target)) {
         event.preventDefault();
       }
-      if (justStoppedRef.current) {
-        justStoppedRef.current = false;
+      if (stoppedKeyCodeRef.current === event.code) {
+        stoppedKeyCodeRef.current = null;
         return;
       }
 
@@ -292,27 +350,49 @@ export function VibikApp({ client }: VibikAppProps) {
           ? 'Keep holding Spacebar...'
           : 'Hold Spacebar to start';
 
+  const standbyMessage =
+    agentRunState === 'Idle'
+      ? 'Agent done'
+      : snoozed
+        ? 'Timer snoozed'
+        : settings.showMode === 'manual'
+          ? 'Manual mode'
+          : 'Agent working...';
+
   return (
-    <div className="vibik-panel" data-testid="vibik-panel">
+    <div
+      className={`vibik-panel${panelMode === 'Standby' ? ' panel-standby' : ' panel-active'}`}
+      data-testid="vibik-panel"
+      data-panel-mode={panelMode}
+      {...panelHoverProps}
+    >
       <header className="vibik-header">
         <div className="vibik-header-left">
-          <select
-            className="puzzle-type-select"
-            aria-label="Puzzle Type"
-            data-testid="puzzle-type-select"
-            value={activePuzzleType}
-            disabled={timerState === 'Running'}
-            onChange={handlePuzzleTypeChange}
-          >
-            {PUZZLE_TYPES.map((puzzleType) => (
-              <option key={puzzleType} value={puzzleType}>
-                {puzzleType}
-              </option>
-            ))}
-          </select>
-          <span className="session-badge" data-testid="session-badge">
-            {activeSession ? activeSession.name : '3x3 Default'}
-          </span>
+          {panelMode === 'Active Timer' ? (
+            <>
+              <select
+                className="puzzle-type-select"
+                aria-label="Puzzle Type"
+                data-testid="puzzle-type-select"
+                value={activePuzzleType}
+                disabled={timerState === 'Running'}
+                onFocus={() => beginInteraction('puzzle-select')}
+                onBlur={() => endInteraction('puzzle-select')}
+                onChange={handlePuzzleTypeChange}
+              >
+                {PUZZLE_TYPES.map((puzzleType) => (
+                  <option key={puzzleType} value={puzzleType}>
+                    {puzzleType}
+                  </option>
+                ))}
+              </select>
+              <span className="session-badge" data-testid="session-badge">
+                {activeSession ? activeSession.name : '3x3 Default'}
+              </span>
+            </>
+          ) : (
+            <span className="standby-brand">Vibik</span>
+          )}
         </div>
         <div className="header-badges">
           <span
@@ -323,68 +403,110 @@ export function VibikApp({ client }: VibikAppProps) {
           >
             {agentRunState}
           </span>
-          <span className="timer-state-badge" data-testid="timer-state">
-            {timerState}
-          </span>
+          {panelMode === 'Active Timer' ? (
+            <span className="timer-state-badge" data-testid="timer-state">
+              {timerState}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`snooze-toggle-btn${snoozed ? ' is-snoozed' : ''}`}
+            data-testid="snooze-toggle-btn"
+            aria-pressed={snoozed}
+            aria-label="Snooze auto-show"
+            onFocus={() => beginInteraction('snooze-toggle')}
+            onBlur={() => endInteraction('snooze-toggle')}
+            onClick={toggleSnooze}
+          >
+            {snoozed ? 'Snoozed' : 'Snooze'}
+          </button>
         </div>
       </header>
 
-      <section className="scramble-section" aria-label="Scramble">
-        <p className="scramble-text" data-testid="scramble-text">
-          {currentScramble || 'Loading scramble...'}
-        </p>
-        <div className="scramble-actions">
-          <button
-            type="button"
-            className="scramble-action-btn"
-            data-testid="next-scramble-btn"
-            disabled={timerState === 'Running'}
-            onClick={handleNextScramble}
-          >
-            Next Scramble
-          </button>
-          <button
-            type="button"
-            className={`scramble-action-btn${copied ? ' copied' : ''}`}
-            data-testid="copy-scramble-btn"
-            disabled={!currentScramble}
-            onClick={handleCopyScramble}
-          >
-            {copied ? 'Copied!' : 'Copy'}
-          </button>
-        </div>
-      </section>
-
-      <section
-        className={`timer-section hold-${holdPhase}`}
-        aria-label="Timer"
-        data-testid="timer-surface"
-        data-hold-phase={holdPhase}
-      >
-        <div className="timer-display" data-testid="timer-display">
-          {formatDurationMs(elapsedMs)}
-        </div>
-        <p className="timer-hint" data-testid="timer-hint">
-          {statusHint}
-        </p>
-        <button
-          type="button"
-          className="timer-toggle-btn"
-          data-testid="timer-toggle-btn"
-          onClick={handleFallbackToggle}
-        >
-          {timerState === 'Running' ? 'Stop Timer' : 'Start Timer'}
-        </button>
-        {error ? (
-          <p className="error-banner" role="alert">
-            {error}
+      {panelMode === 'Standby' ? (
+        <section className="standby-section" aria-label="Standby" data-testid="standby-screen">
+          <p className="standby-status" data-testid="standby-message">
+            {standbyMessage}
           </p>
-        ) : null}
-      </section>
+          <p className="standby-subtext">
+            {agentRunState === 'Idle'
+              ? 'Return to Antigravity chat or open the timer to practice.'
+              : 'Timer stays in Standby while you focus on the chat.'}
+          </p>
+          <button
+            type="button"
+            className="open-timer-btn"
+            data-testid="open-timer-btn"
+            onClick={openTimerManually}
+          >
+            Open Timer
+          </button>
+          {error ? (
+            <p className="error-banner" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          <section className="scramble-section" aria-label="Scramble">
+            <p className="scramble-text" data-testid="scramble-text">
+              {currentScramble || 'Loading scramble...'}
+            </p>
+            <div className="scramble-actions">
+              <button
+                type="button"
+                className="scramble-action-btn"
+                data-testid="next-scramble-btn"
+                disabled={timerState === 'Running'}
+                onClick={handleNextScramble}
+              >
+                Next Scramble
+              </button>
+              <button
+                type="button"
+                className={`scramble-action-btn${copied ? ' copied' : ''}`}
+                data-testid="copy-scramble-btn"
+                disabled={!currentScramble}
+                onClick={handleCopyScramble}
+              >
+                {copied ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+          </section>
 
-      <footer className="vibik-footer">
-        <span data-testid="solve-count">Solves: {solves.length}</span>
-      </footer>
+          <section
+            className={`timer-section hold-${holdPhase}`}
+            aria-label="Timer"
+            data-testid="timer-surface"
+            data-hold-phase={holdPhase}
+          >
+            <div className="timer-display" data-testid="timer-display">
+              {formatDurationMs(elapsedMs)}
+            </div>
+            <p className="timer-hint" data-testid="timer-hint">
+              {statusHint}
+            </p>
+            <button
+              type="button"
+              className="timer-toggle-btn"
+              data-testid="timer-toggle-btn"
+              onClick={handleFallbackToggle}
+            >
+              {timerState === 'Running' ? 'Stop Timer' : 'Start Timer'}
+            </button>
+            {error ? (
+              <p className="error-banner" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </section>
+
+          <footer className="vibik-footer">
+            <span data-testid="solve-count">Solves: {solves.length}</span>
+          </footer>
+        </>
+      )}
     </div>
   );
 }

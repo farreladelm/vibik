@@ -84,15 +84,65 @@ function makeStubClient(overrides?: Partial<VibikClient>): VibikClient {
   };
 }
 
+async function renderActiveTimer(client: VibikClient) {
+  const result = render(<VibikApp client={client} />);
+  await waitFor(() => {
+    expect(screen.getByTestId('open-timer-btn')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByTestId('open-timer-btn'));
+  await waitFor(() => {
+    expect(screen.getByTestId('scramble-text')).toHaveTextContent(/\S/);
+  });
+  return result;
+}
+
 describe('Panel UI seam', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
   });
 
-  it('displays the initial 3x3 Scramble and Idle timer without stealing focus', async () => {
+  it('renders Standby screen with calm Agent done message, Snooze toggle, and opens Active Timer on Open Timer click without stealing focus', async () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+
+      const client = makeStubClient();
+      render(<VibikApp client={client} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+      expect(screen.getByTestId('standby-screen')).toHaveTextContent(/agent done/i);
+      expect(screen.getByTestId('agent-run-state')).toHaveTextContent('Idle');
+      expect(screen.getByTestId('snooze-toggle-btn')).toBeInTheDocument();
+      expect(screen.queryByTestId('timer-display')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(input);
+
+      fireEvent.click(screen.getByRole('button', { name: /open timer/i }));
+
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
+      expect(screen.getByTestId('timer-display')).toHaveTextContent('0.00');
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('displays the initial 3x3 Scramble and Idle timer without stealing focus when opened', async () => {
     const client = makeStubClient();
     render(<VibikApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('open-timer-btn')).toBeInTheDocument();
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.click(screen.getByTestId('open-timer-btn'));
 
     await waitFor(() => {
       expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
@@ -101,16 +151,11 @@ describe('Panel UI seam', () => {
     expect(screen.getByTestId('session-badge')).toHaveTextContent('3x3 Default');
     expect(screen.getByTestId('timer-display')).toHaveTextContent('0.00');
     expect(screen.getByTestId('timer-state')).toHaveTextContent('Idle');
-    expect(document.activeElement).toBe(document.body);
   });
 
   it('requires holding Spacebar >= 300ms to become ready, starts on release, stops on any key, and records the Solve', async () => {
     const client = makeStubClient();
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'));
@@ -166,11 +211,7 @@ describe('Panel UI seam', () => {
 
   it('supports click/tap fallback control to start and stop timing and updates solve count', async () => {
     const client = makeStubClient();
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-01T10:05:00.000Z'));
@@ -203,11 +244,7 @@ describe('Panel UI seam', () => {
 
   it('does not re-arm Spacebar hold when Spacebar is used to stop a running Solve', async () => {
     const client = makeStubClient();
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     vi.useFakeTimers();
 
@@ -237,11 +274,7 @@ describe('Panel UI seam', () => {
 
   it('switches the active Puzzle Type and updates the displayed Scramble and Session', async () => {
     const client = makeStubClient();
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     const select = screen.getByLabelText(/puzzle type/i) as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual([...PUZZLE_TYPES]);
@@ -264,11 +297,7 @@ describe('Panel UI seam', () => {
         scramble: "U2 B' R2 D' L2 F2 U R2",
       })),
     });
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     const scrambleSection = screen.getByRole('region', { name: /scramble/i });
     expect(scrambleSection.querySelector('canvas')).toBeNull();
@@ -293,11 +322,7 @@ describe('Panel UI seam', () => {
     });
 
     const client = makeStubClient();
-    render(<VibikApp client={client} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('scramble-text')).toHaveTextContent("R U R' U' F2 L D' B2 R2 U");
-    });
+    await renderActiveTimer(client);
 
     vi.useFakeTimers();
 
@@ -350,6 +375,625 @@ describe('Panel UI seam', () => {
 
     unmount();
     expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('transitions from Standby to Active Timer after autoShowDelayMs (2000ms) when Agent Run State becomes Busy without stealing focus, and ignores Spacebar while in Standby', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    const chatInput = document.createElement('input');
+    document.body.appendChild(chatInput);
+    try {
+      chatInput.focus();
+      render(<VibikApp client={client} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+      });
+
+      vi.useFakeTimers();
+
+      // Spacebar while in Standby must not arm or start the timer
+      act(() => {
+        fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+        vi.advanceTimersByTime(350);
+        fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+      });
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+      act(() => {
+        emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(1999);
+      });
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+      expect(screen.getByTestId('timer-display')).toBeInTheDocument();
+      expect(document.activeElement).toBe(chatInput);
+    } finally {
+      chatInput.remove();
+    }
+  });
+
+  it('cancels pending auto-show and stays in Standby if Agent Run State returns to Idle before autoShowDelayMs elapses', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+    expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+  });
+
+  it('suppresses automatic Standby -> Active Timer transitions while Snooze is active until un-snoozed, while still allowing manual Open Timer', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    const snoozeBtn = screen.getByTestId('snooze-toggle-btn');
+    act(() => {
+      fireEvent.click(snoozeBtn);
+    });
+    expect(snoozeBtn).toHaveAttribute('aria-pressed', 'true');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    // Un-snooze while Busy -> schedules auto-show after 2000 ms
+    act(() => {
+      fireEvent.click(snoozeBtn);
+    });
+    expect(snoozeBtn).toHaveAttribute('aria-pressed', 'false');
+
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+  });
+
+  it('allows manual Open Timer while Snooze is active and suppresses auto-show when showMode is manual', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { showMode: 'manual' as const },
+      })),
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('snooze-toggle-btn'));
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('open-timer-btn'));
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+  });
+
+  it('immediately transitions Active Timer -> Standby when Agent Run State becomes Idle while Timer State is Idle, unless autoHideWhenIdle is false', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      render(<VibikApp client={client} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+      });
+
+      vi.useFakeTimers();
+
+      act(() => {
+        emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+      });
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+      act(() => {
+        emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+      });
+      expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+      expect(document.activeElement).toBe(input);
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('stays open when manually opened while Idle, then auto-hides normally after a Busy -> Idle cycle (and respects autoHideWhenIdle: false)', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    // Manually open while Idle -> stays in Active Timer during this Idle cycle
+    act(() => {
+      fireEvent.click(screen.getByTestId('open-timer-btn'));
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Once agent becomes Busy and then Idle again, auto-hide applies normally
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('stays in Active Timer when Agent Run State becomes Idle if autoHideWhenIdle is disabled', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { autoHideWhenIdle: false },
+      })),
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+  });
+
+  it('stays in Active Timer if Agent Run State becomes Idle mid-solve, enters Post-Solve on stop, and returns to Standby after postSolveDelayMs (2500ms)', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Start solve with Spacebar hold
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    // Agent finishes while Running -> stays in Active Timer
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    // Stop solve -> enters Post-Solve and stays visible for 2500 ms
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    act(() => {
+      vi.advanceTimersByTime(2499);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('transitions immediately to Standby on Solve stop when postSolveDelayMs is 0 and Agent Run State is Idle', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { postSolveDelayMs: 0 },
+      })),
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('pauses Post-Solve auto-hide countdown while hovering the panel and resumes remaining time on unhover', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    // Start solve, agent becomes Idle mid-solve, then stop solve
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Advance 1000 ms of 2500 ms Post-Solve window -> 1500 ms remaining
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    const panel = screen.getByTestId('vibik-panel');
+    act(() => {
+      fireEvent.mouseEnter(panel);
+    });
+
+    // Even after 10 seconds hovered, panel stays in Active Timer
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    // Unhover -> remaining 1500 ms resumes
+    act(() => {
+      fireEvent.mouseLeave(panel);
+    });
+    act(() => {
+      vi.advanceTimersByTime(1499);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('pauses Post-Solve auto-hide countdown while interacting with panel controls and resumes when interaction ends', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const puzzleSelect = screen.getByTestId('puzzle-type-select');
+    act(() => {
+      fireEvent.focus(puzzleSelect);
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      fireEvent.blur(puzzleSelect);
+    });
+    act(() => {
+      vi.advanceTimersByTime(2499);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('keeps Panel Mode in Active Timer, shows fresh Scramble, and allows immediate next Solve via Spacebar when stopping a Solve while Agent Run State is Busy', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // First Solve while Busy
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1100);
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('scramble-text')).toHaveTextContent("L2 B2 U' R2 D F2 R' U2 L");
+
+    // Advance past postSolveDelayMs while still Busy -> stays in Active Timer and settles to Idle
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Idle');
+
+    // Immediately ready for next Solve via Spacebar hold
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+
+    // Stop second Solve while Busy and immediately start third Solve from Post-Solve without waiting
+    await act(async () => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+  });
+
+  it('auto-shows after autoShowDelayMs when initial state loads with Agent Run State Busy', async () => {
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        agentRunState: 'Busy' as const,
+        settings: { autoShowDelayMs: 1500 },
+      })),
+    });
+
+    vi.useFakeTimers();
+    render(<VibikApp client={client} />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+    expect(screen.getByTestId('agent-run-state')).toHaveTextContent('Busy');
+
+    act(() => {
+      vi.advanceTimersByTime(1499);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
   });
 
   it('connects EventSource to eventsUrl in createVibikClient().subscribeAgentState', () => {

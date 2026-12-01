@@ -102,6 +102,83 @@ body,
   color: var(--vibik-muted);
 }
 
+.standby-brand {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vibik-muted);
+  letter-spacing: 0.01em;
+}
+
+.snooze-toggle-btn {
+  font-family: var(--vibik-font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--vibik-card);
+  color: var(--vibik-muted);
+  border: 1px solid var(--vibik-border);
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.snooze-toggle-btn:hover {
+  border-color: var(--vibik-primary);
+  color: var(--vibik-fg);
+}
+
+.snooze-toggle-btn.is-snoozed {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.standby-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 28px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--vibik-border);
+  background: var(--vibik-card);
+}
+
+.standby-status {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--vibik-fg);
+}
+
+.standby-subtext {
+  margin: 0;
+  max-width: 260px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--vibik-muted);
+}
+
+.open-timer-btn {
+  margin-top: 6px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--vibik-border);
+  background: var(--vibik-bg);
+  color: var(--vibik-fg);
+  font-family: var(--vibik-font);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.open-timer-btn:hover {
+  border-color: var(--vibik-primary);
+}
+
 .scramble-section {
   display: flex;
   flex-direction: column;
