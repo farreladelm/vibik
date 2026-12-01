@@ -1,4 +1,5 @@
 import type {
+  PuzzleType,
   RecordSolveRequest,
   RecordSolveResponse,
   ScrambleResponse,
@@ -16,7 +17,8 @@ declare global {
 
 export interface VibikClient {
   getState: () => Promise<VibikStateResponse>;
-  requestScramble: () => Promise<ScrambleResponse>;
+  switchPuzzleType: (puzzleType: PuzzleType) => Promise<VibikStateResponse>;
+  requestScramble: (puzzleType?: PuzzleType) => Promise<ScrambleResponse>;
   recordSolve: (input: RecordSolveRequest) => Promise<RecordSolveResponse>;
 }
 
@@ -42,7 +44,22 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 export function createVibikClient(): VibikClient {
   return {
     getState: () => requestJson<VibikStateResponse>('/api/state'),
-    requestScramble: () => requestJson<ScrambleResponse>('/api/scramble', { method: 'POST' }),
+    switchPuzzleType: (puzzleType) =>
+      requestJson<VibikStateResponse>('/api/puzzle-type', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ puzzleType }),
+      }),
+    requestScramble: (puzzleType) =>
+      requestJson<ScrambleResponse>('/api/scramble', {
+        method: 'POST',
+        ...(puzzleType
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ puzzleType }),
+            }
+          : {}),
+      }),
     recordSolve: (input) =>
       requestJson<RecordSolveResponse>('/api/solves', {
         method: 'POST',
