@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, relative, resolve } from 'node:path';
+import { validateSettingsPatch } from '../shared/settings.js';
 import { computeSessionStats } from '../shared/stats.js';
 import {
   type CreateSessionRequest,
@@ -20,7 +21,6 @@ import {
   type UpdateSettingsResponse,
   type UpdateSolvePenaltyRequest,
   type UpdateSolvePenaltyResponse,
-  type VibikSettings,
   type VibikStateResponse,
 } from '../shared/types.js';
 import { AgentStateTracker, type AgentHookEvent, type AgentStateSnapshot } from './agent-tracker.js';
@@ -29,13 +29,13 @@ import {
   type ConversationServiceClient,
 } from './conversation-service.js';
 import { generateScramble, isSupportedPuzzleType } from './scramble.js';
-import { MAX_SETTING_DELAY_MS, VibikStore, writeJsonAtomic } from './store.js';
+import { VibikStore, writeJsonAtomic } from './store.js';
 
 const DEFAULT_RECONCILE_INTERVAL_MS = 3000;
 
 const MAX_BODY_BYTES = 64 * 1024;
 const VALID_PENALTIES = new Set<Penalty>(['none', '+2', 'DNF']);
-const MIME_TYPES: Record<string, string> = {
+export const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
@@ -97,64 +97,6 @@ export interface VibikServer {
   getUrl: () => string | null;
 }
 
-function validateSettingsPatch(raw: unknown): { ok: true; patch: Partial<VibikSettings> } | { ok: false; error: string } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'Settings payload must be a JSON object' };
-  }
-  const body = raw as Record<string, unknown>;
-  const patch: Partial<VibikSettings> = {};
-  const allowedKeys = new Set([
-    'showMode',
-    'autoShowDelayMs',
-    'postSolveDelayMs',
-    'autoHideWhenIdle',
-    'inspectionEnabled',
-  ]);
-
-  for (const key of Object.keys(body)) {
-    if (!allowedKeys.has(key)) {
-      return { ok: false, error: `Unknown setting: ${key}` };
-    }
-  }
-
-  if ('showMode' in body) {
-    if (body.showMode !== 'auto' && body.showMode !== 'manual') {
-      return { ok: false, error: 'showMode must be "auto" or "manual"' };
-    }
-    patch.showMode = body.showMode;
-  }
-
-  for (const delayKey of ['autoShowDelayMs', 'postSolveDelayMs'] as const) {
-    if (delayKey in body) {
-      const value = body[delayKey];
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        value > MAX_SETTING_DELAY_MS
-      ) {
-        return {
-          ok: false,
-          error: `${delayKey} must be a finite number between 0 and ${MAX_SETTING_DELAY_MS}`,
-        };
-      }
-      patch[delayKey] = Math.round(value);
-    }
-  }
-
-  for (const boolKey of ['autoHideWhenIdle', 'inspectionEnabled'] as const) {
-    if (boolKey in body) {
-      const value = body[boolKey];
-      if (typeof value !== 'boolean') {
-        return { ok: false, error: `${boolKey} must be a boolean` };
-      }
-      patch[boolKey] = value;
-    }
-  }
-
-  return { ok: true, patch };
-}
-
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -162,6 +104,18 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
     'Cache-Control': 'no-store',
   });
   res.end(body);
+}
+
+async function tryReadJsonBody<T>(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<{ ok: true; body: T } | { ok: false }> {
+  try {
+    return { ok: true, body: (await readJsonBody(req)) as T };
+  } catch {
+    sendJson(res, 400, { error: 'Invalid JSON body' });
+    return { ok: false };
+  }
 }
 
 function formatSseAgentState(snapshot: AgentStateSnapshot): string {
@@ -249,23 +203,19 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'GET' && url.pathname === '/api/state') {
+      const preferredConversationId = url.searchParams.get('conversationId')?.trim() || undefined;
       if (agentTracker.shouldReconcileOnQuery(reconcileIntervalMs)) {
-        await agentTracker.reconcile();
+        await agentTracker.reconcile(preferredConversationId);
       }
       sendJson(res, 200, buildStateResponse());
       return;
     }
 
     if (method === 'PATCH' && url.pathname === '/api/settings') {
-      let rawBody: UpdateSettingsRequest;
-      try {
-        rawBody = (await readJsonBody(req)) as UpdateSettingsRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<UpdateSettingsRequest>(req, res);
+      if (!parsed.ok) return;
 
-      const validation = validateSettingsPatch(rawBody);
+      const validation = validateSettingsPatch(parsed.body);
       if (!validation.ok) {
         sendJson(res, 400, { error: validation.error });
         return;
@@ -278,13 +228,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/puzzle-type') {
-      let body: SwitchPuzzleTypeRequest;
-      try {
-        body = (await readJsonBody(req)) as SwitchPuzzleTypeRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<SwitchPuzzleTypeRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
 
       if (!body || !isSupportedPuzzleType(body.puzzleType)) {
         sendJson(res, 400, { error: 'Unsupported puzzle type' });
@@ -298,13 +244,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/hooks/agent-event') {
-      let body: Record<string, unknown>;
-      try {
-        body = (await readJsonBody(req)) as Record<string, unknown>;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<Record<string, unknown>>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
 
       const hookEvent: AgentHookEvent = {
         conversationId:
@@ -334,13 +276,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/sessions') {
-      let body: CreateSessionRequest;
-      try {
-        body = (await readJsonBody(req)) as CreateSessionRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<CreateSessionRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
 
       if (
         !body ||
@@ -385,13 +323,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     const sessionIdMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
     if (sessionIdMatch && method === 'PATCH') {
       const sessionId = decodeURIComponent(sessionIdMatch[1]);
-      let body: RenameSessionRequest;
-      try {
-        body = (await readJsonBody(req)) as RenameSessionRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<RenameSessionRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
       if (!body || typeof body.name !== 'string' || body.name.trim().length === 0) {
         sendJson(res, 400, { error: 'Session name must be non-empty' });
         return;
@@ -432,13 +366,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/scramble') {
-      let body: ScrambleRequest;
-      try {
-        body = (await readJsonBody(req)) as ScrambleRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<ScrambleRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
 
       const activePuzzleType = store.getSnapshot().activeSession.puzzleType;
       let targetPuzzleType: PuzzleType = activePuzzleType;
@@ -463,13 +393,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/solves') {
-      let body: RecordSolveRequest;
-      try {
-        body = (await readJsonBody(req)) as RecordSolveRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<RecordSolveRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
 
       if (
         !body ||
@@ -507,13 +433,9 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
     const solveIdMatch = url.pathname.match(/^\/api\/solves\/([^/]+)$/);
     if (solveIdMatch && method === 'PATCH') {
       const solveId = decodeURIComponent(solveIdMatch[1]);
-      let body: UpdateSolvePenaltyRequest;
-      try {
-        body = (await readJsonBody(req)) as UpdateSolvePenaltyRequest;
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON body' });
-        return;
-      }
+      const parsed = await tryReadJsonBody<UpdateSolvePenaltyRequest>(req, res);
+      if (!parsed.ok) return;
+      const body = parsed.body;
       if (!body || !VALID_PENALTIES.has(body.penalty)) {
         sendJson(res, 400, { error: 'Invalid penalty' });
         return;

@@ -1726,4 +1726,181 @@ describe('Panel UI seam', () => {
     });
     expect(screen.getByTestId('timer-display')).toHaveTextContent('DNF');
   });
+
+  it('keeps Panel Mode in Active Timer after Post-Solve settles when autoHideWhenIdle is false', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { autoHideWhenIdle: false, postSolveDelayMs: 1000 },
+      })),
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Start solve, agent becomes Idle mid-solve, then stop solve -> Post-Solve
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    // Advance past postSolveDelayMs -> settles to Idle, stays in Active Timer
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Idle');
+  });
+
+  it('keeps Panel Mode in Active Timer when deleting the latest Solve in Post-Solve while hovered, then transitions to Standby on unhover', async () => {
+    let emitAgentState: ((evt: AgentStateEvent) => void) | null = null;
+    const client = makeStubClient({
+      subscribeAgentState: vi.fn((_eventsUrl, onChange) => {
+        emitAgentState = onChange;
+        return () => {};
+      }),
+    });
+
+    render(<VibikApp client={client} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('standby-screen')).toBeInTheDocument();
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Busy', trackedConversationId: 'conv-1' });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Start solve, agent becomes Idle mid-solve, stop solve -> Post-Solve
+    act(() => {
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      vi.advanceTimersByTime(300);
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    });
+    act(() => {
+      emitAgentState?.({ agentRunState: 'Idle', trackedConversationId: 'conv-1' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Post-Solve');
+
+    // Hover over panel and delete the latest Solve while hovered
+    const panel = screen.getByTestId('vibik-panel');
+    act(() => {
+      fireEvent.mouseEnter(panel);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('latest-delete-btn'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.deleteSolve).toHaveBeenCalledWith('solve-1');
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Idle');
+    expect(screen.getByTestId('timer-display')).toHaveTextContent('0.00');
+
+    // Stays in Active Timer while still hovered
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Active Timer');
+
+    // Unhover -> now transitions to Standby
+    act(() => {
+      fireEvent.mouseLeave(panel);
+    });
+    expect(screen.getByTestId('vibik-panel')).toHaveAttribute('data-panel-mode', 'Standby');
+  });
+
+  it('closes an open Session create/rename form when starting inspection or starting the timer', async () => {
+    const client = makeStubClient({
+      getState: vi.fn(async () => ({
+        ...(await makeStubClient().getState()),
+        settings: { inspectionEnabled: true },
+      })),
+    });
+    await renderActiveTimer(client);
+
+    // Open New Session form and start inspection -> form closes
+    fireEvent.click(screen.getByRole('button', { name: /new session/i }));
+    expect(screen.getByRole('textbox', { name: /session name/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('timer-toggle-btn'));
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+    expect(screen.queryByRole('textbox', { name: /session name/i })).not.toBeInTheDocument();
+
+    // Cancel inspection, open Rename Session form, and start timer directly -> form closes
+    fireEvent.click(screen.getByTestId('cancel-inspection-btn'));
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Idle');
+
+    fireEvent.click(screen.getByRole('button', { name: /rename session/i }));
+    expect(screen.getByRole('textbox', { name: /rename session/i })).toBeInTheDocument();
+
+    // Start inspection then immediately start timer
+    fireEvent.click(screen.getByTestId('timer-toggle-btn'));
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Inspecting');
+    fireEvent.click(screen.getByTestId('timer-toggle-btn'));
+    expect(screen.getByTestId('timer-state')).toHaveTextContent('Running');
+    expect(screen.queryByRole('textbox', { name: /rename session/i })).not.toBeInTheDocument();
+  });
+
+  it('passes window.sidecar.conversationId as a query parameter when calling getState', async () => {
+    const originalSidecar = window.sidecar;
+    const sidecarFetch = vi.fn(async () =>
+      new Response(JSON.stringify(await makeStubClient().getState()), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    window.sidecar = {
+      conversationId: 'conv-pane/1',
+      fetch: sidecarFetch,
+    };
+
+    try {
+      const client = createVibikClient();
+      await client.getState();
+      expect(sidecarFetch).toHaveBeenCalledWith('/api/state?conversationId=conv-pane%2F1', undefined);
+    } finally {
+      window.sidecar = originalSidecar;
+    }
+  });
 });

@@ -96,7 +96,7 @@ export class AgentStateTracker {
     return this.getSnapshot();
   }
 
-  async reconcile(): Promise<AgentStateSnapshot> {
+  async reconcile(preferredConversationId?: string | null): Promise<AgentStateSnapshot> {
     if (!this.conversationService) {
       return this.getSnapshot();
     }
@@ -104,7 +104,12 @@ export class AgentStateTracker {
       return this.inFlightReconcile;
     }
 
-    this.inFlightReconcile = this.performReconcile().finally(() => {
+    const normalizedPreferred =
+      typeof preferredConversationId === 'string' && preferredConversationId.trim().length > 0
+        ? preferredConversationId.trim()
+        : null;
+
+    this.inFlightReconcile = this.performReconcile(normalizedPreferred).finally(() => {
       this.inFlightReconcile = null;
     });
     return this.inFlightReconcile;
@@ -123,23 +128,34 @@ export class AgentStateTracker {
     }
   }
 
-  private async performReconcile(): Promise<AgentStateSnapshot> {
+  private async performReconcile(preferredConversationId: string | null): Promise<AgentStateSnapshot> {
     const service = this.conversationService;
     if (!service) return this.getSnapshot();
 
     try {
-      if (this.trackedConversationId && service.getConversation) {
-        const tracked = await service.getConversation(this.trackedConversationId);
-        if (tracked) {
-          if (isRunningState(tracked.runState)) {
-            this.transition('Busy', this.trackedConversationId);
+      const candidateIds: string[] = [];
+      if (preferredConversationId) {
+        candidateIds.push(preferredConversationId);
+      }
+      if (this.trackedConversationId && this.trackedConversationId !== preferredConversationId) {
+        candidateIds.push(this.trackedConversationId);
+      }
+
+      if (service.getConversation) {
+        for (const candidateId of candidateIds) {
+          const conversation = await service.getConversation(candidateId);
+          if (!conversation) continue;
+          if (isRunningState(conversation.runState)) {
+            this.transition('Busy', candidateId);
             return this.getSnapshot();
           }
-          if (isIdleOrCancellingState(tracked.runState)) {
-            if (this.agentRunState === 'Busy') {
-              this.transition('Idle', this.trackedConversationId);
-              return this.getSnapshot();
-            }
+          if (
+            isIdleOrCancellingState(conversation.runState) &&
+            this.agentRunState === 'Busy' &&
+            this.trackedConversationId === candidateId
+          ) {
+            this.transition('Idle', candidateId);
+            return this.getSnapshot();
           }
         }
       }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { MAX_SETTING_DELAY_MS, normalizeSettings } from '../shared/settings.js';
 import {
   DEFAULT_VIBIK_SETTINGS,
   PUZZLE_TYPES,
@@ -11,7 +12,7 @@ import {
   type VibikSettings,
 } from '../shared/types.js';
 
-export const MAX_SETTING_DELAY_MS = 60_000;
+export { MAX_SETTING_DELAY_MS };
 
 interface PersistedData {
   version: 1;
@@ -54,47 +55,6 @@ function createDefaultSession(puzzleType: PuzzleType = '3x3'): Session {
   };
 }
 
-function isValidDelayMs(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_SETTING_DELAY_MS;
-}
-
-function normalizeStoredSettings(raw: unknown): { settings: VibikSettings; modified: boolean } {
-  const input = raw && typeof raw === 'object' && !Array.isArray(raw)
-    ? (raw as Partial<Record<keyof VibikSettings, unknown>>)
-    : null;
-  let modified = input === null;
-
-  const showMode =
-    input?.showMode === 'auto' || input?.showMode === 'manual'
-      ? input.showMode
-      : ((modified = true), DEFAULT_VIBIK_SETTINGS.showMode);
-  const autoShowDelayMs = isValidDelayMs(input?.autoShowDelayMs)
-    ? Math.round(input.autoShowDelayMs)
-    : ((modified = true), DEFAULT_VIBIK_SETTINGS.autoShowDelayMs);
-  const postSolveDelayMs = isValidDelayMs(input?.postSolveDelayMs)
-    ? Math.round(input.postSolveDelayMs)
-    : ((modified = true), DEFAULT_VIBIK_SETTINGS.postSolveDelayMs);
-  const autoHideWhenIdle =
-    typeof input?.autoHideWhenIdle === 'boolean'
-      ? input.autoHideWhenIdle
-      : ((modified = true), DEFAULT_VIBIK_SETTINGS.autoHideWhenIdle);
-  const inspectionEnabled =
-    typeof input?.inspectionEnabled === 'boolean'
-      ? input.inspectionEnabled
-      : ((modified = true), DEFAULT_VIBIK_SETTINGS.inspectionEnabled);
-
-  return {
-    settings: {
-      showMode,
-      autoShowDelayMs,
-      postSolveDelayMs,
-      autoHideWhenIdle,
-      inspectionEnabled,
-    },
-    modified,
-  };
-}
-
 /**
  * Local JSON-backed store for Sessions and Solves under `${PLUGIN_DATA}`.
  */
@@ -132,7 +92,7 @@ export class VibikStore {
           modified = true;
         }
 
-        const { settings, modified: settingsModified } = normalizeStoredSettings(parsed.settings);
+        const { settings, modified: settingsModified } = normalizeSettings(parsed.settings);
         if (settingsModified) {
           modified = true;
         }

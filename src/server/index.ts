@@ -1,4 +1,4 @@
-export { createVibikServer } from './server.js';
+export { createVibikServer, MIME_TYPES } from './server.js';
 export type { TimerScheduler, VibikServer, VibikServerOptions } from './server.js';
 export { AgentStateTracker } from './agent-tracker.js';
 export type { AgentHookEvent, AgentStateSnapshot, AgentStateTrackerOptions } from './agent-tracker.js';
