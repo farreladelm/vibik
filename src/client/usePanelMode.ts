@@ -110,18 +110,26 @@ export function usePanelMode({
     return clearAutoShowTimeout;
   }, [agentRunState, clearAutoShowTimeout, panelMode, settings.autoShowDelayMs, settings.showMode, snoozed]);
 
-  // Active Timer -> Standby immediate hide when Idle
+  // Active Timer -> Standby immediate hide when Idle (held while Settings drawer is open)
   useEffect(() => {
     if (
       panelMode === 'Active Timer' &&
       agentRunState === 'Idle' &&
       timerState === 'Idle' &&
       settings.autoHideWhenIdle &&
-      !pinnedInIdleCycleRef.current
+      !pinnedInIdleCycleRef.current &&
+      !activeInteractions.has('settings-drawer')
     ) {
       transitionToStandby();
     }
-  }, [agentRunState, panelMode, settings.autoHideWhenIdle, timerState, transitionToStandby]);
+  }, [
+    activeInteractions,
+    agentRunState,
+    panelMode,
+    settings.autoHideWhenIdle,
+    timerState,
+    transitionToStandby,
+  ]);
 
   // Reset Post-Solve countdown tracking whenever Post-Solve exits or postSolveDelayMs changes
   useEffect(() => {

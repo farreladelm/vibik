@@ -119,6 +119,13 @@ describe('Sidecar HTTP Server seam', () => {
     );
     expect(body.solves).toHaveLength(1);
     expect(body.solves[0].id).toBe('legacy-solve-1');
+    expect(body.settings).toEqual({
+      showMode: 'auto',
+      autoShowDelayMs: 2000,
+      postSolveDelayMs: 2500,
+      autoHideWhenIdle: true,
+      inspectionEnabled: false,
+    });
   });
 
   it('generates a fresh 3x3 WCA Scramble via POST /api/scramble and updates active state', async () => {
@@ -1052,5 +1059,77 @@ describe('Sidecar HTTP Server seam', () => {
     });
     expect(invalidOut.code).toBe(0);
     expect(invalidOut.stdout).toBe('{}');
+  });
+
+  it('serves default settings, validates and applies partial updates via PATCH /api/settings, and persists across restarts', async () => {
+    const dataDir = makeTempDataDir();
+    const server1 = createVibikServer({ dataDir, port: 0 });
+    servers.push(server1);
+    const { url: url1 } = await server1.start();
+
+    const initial = await (await fetch(`${url1}/api/state`)).json();
+    expect(initial.settings).toEqual({
+      showMode: 'auto',
+      autoShowDelayMs: 2000,
+      postSolveDelayMs: 2500,
+      autoHideWhenIdle: true,
+      inspectionEnabled: false,
+    });
+
+    // Partial update: manual showMode, 0ms postSolveDelayMs, inspectionEnabled true
+    const patch1 = await fetch(`${url1}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        showMode: 'manual',
+        postSolveDelayMs: 0,
+        inspectionEnabled: true,
+      }),
+    });
+    expect(patch1.status).toBe(200);
+    const patchedBody1 = await patch1.json();
+    expect(patchedBody1.settings).toEqual({
+      showMode: 'manual',
+      autoShowDelayMs: 2000,
+      postSolveDelayMs: 0,
+      autoHideWhenIdle: true,
+      inspectionEnabled: true,
+    });
+
+    // Rejects invalid bounds and types with 400 without corrupting persisted settings
+    const invalidPayloads = [
+      { showMode: 'always' },
+      { autoShowDelayMs: -1 },
+      { autoShowDelayMs: 120000 },
+      { postSolveDelayMs: 'fast' },
+      { postSolveDelayMs: -500 },
+      { autoHideWhenIdle: 'yes' },
+      { inspectionEnabled: 1 },
+    ];
+    for (const payload of invalidPayloads) {
+      const badRes = await fetch(`${url1}/api/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      expect(badRes.status).toBe(400);
+    }
+
+    // Restart server and verify settings persisted in store.json
+    await server1.close();
+    servers.pop();
+
+    const server2 = createVibikServer({ dataDir, port: 0 });
+    servers.push(server2);
+    const { url: url2 } = await server2.start();
+
+    const restarted = await (await fetch(`${url2}/api/state`)).json();
+    expect(restarted.settings).toEqual({
+      showMode: 'manual',
+      autoShowDelayMs: 2000,
+      postSolveDelayMs: 0,
+      autoHideWhenIdle: true,
+      inspectionEnabled: true,
+    });
   });
 });

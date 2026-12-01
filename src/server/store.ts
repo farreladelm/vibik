@@ -1,19 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { PUZZLE_TYPES, type Penalty, type PuzzleType, type Session, type Solve } from '../shared/types.js';
+import {
+  DEFAULT_VIBIK_SETTINGS,
+  PUZZLE_TYPES,
+  type Penalty,
+  type PuzzleType,
+  type Session,
+  type Solve,
+  type VibikSettings,
+} from '../shared/types.js';
+
+export const MAX_SETTING_DELAY_MS = 60_000;
 
 interface PersistedData {
   version: 1;
   activeSessionId: string;
   sessions: Session[];
   solves: Solve[];
+  settings: VibikSettings;
 }
 
 export interface StoreSnapshot {
   activeSession: Session;
   sessions: Session[];
   solves: Solve[];
+  settings: VibikSettings;
 }
 
 export type DeleteSessionResult =
@@ -39,6 +51,47 @@ function createDefaultSession(puzzleType: PuzzleType = '3x3'): Session {
     puzzleType,
     isDefault: true,
     createdAt: new Date().toISOString(),
+  };
+}
+
+function isValidDelayMs(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_SETTING_DELAY_MS;
+}
+
+function normalizeStoredSettings(raw: unknown): { settings: VibikSettings; modified: boolean } {
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Partial<Record<keyof VibikSettings, unknown>>)
+    : null;
+  let modified = input === null;
+
+  const showMode =
+    input?.showMode === 'auto' || input?.showMode === 'manual'
+      ? input.showMode
+      : ((modified = true), DEFAULT_VIBIK_SETTINGS.showMode);
+  const autoShowDelayMs = isValidDelayMs(input?.autoShowDelayMs)
+    ? Math.round(input.autoShowDelayMs)
+    : ((modified = true), DEFAULT_VIBIK_SETTINGS.autoShowDelayMs);
+  const postSolveDelayMs = isValidDelayMs(input?.postSolveDelayMs)
+    ? Math.round(input.postSolveDelayMs)
+    : ((modified = true), DEFAULT_VIBIK_SETTINGS.postSolveDelayMs);
+  const autoHideWhenIdle =
+    typeof input?.autoHideWhenIdle === 'boolean'
+      ? input.autoHideWhenIdle
+      : ((modified = true), DEFAULT_VIBIK_SETTINGS.autoHideWhenIdle);
+  const inspectionEnabled =
+    typeof input?.inspectionEnabled === 'boolean'
+      ? input.inspectionEnabled
+      : ((modified = true), DEFAULT_VIBIK_SETTINGS.inspectionEnabled);
+
+  return {
+    settings: {
+      showMode,
+      autoShowDelayMs,
+      postSolveDelayMs,
+      autoHideWhenIdle,
+      inspectionEnabled,
+    },
+    modified,
   };
 }
 
@@ -79,11 +132,17 @@ export class VibikStore {
           modified = true;
         }
 
+        const { settings, modified: settingsModified } = normalizeStoredSettings(parsed.settings);
+        if (settingsModified) {
+          modified = true;
+        }
+
         const normalized: PersistedData = {
           version: 1,
           activeSessionId,
           sessions,
           solves: parsed.solves,
+          settings,
         };
         if (modified) {
           writeJsonAtomic(this.filePath, normalized);
@@ -98,13 +157,14 @@ export class VibikStore {
       activeSessionId: sessions[0].id,
       sessions,
       solves: [],
+      settings: { ...DEFAULT_VIBIK_SETTINGS },
     };
     writeJsonAtomic(this.filePath, initial);
     return initial;
   }
 
   /**
-   * Returns the active Session, all Sessions, and Solves for the active Session.
+   * Returns the active Session, all Sessions, Solves for the active Session, and persisted settings.
    */
   getSnapshot(): StoreSnapshot {
     const activeSession =
@@ -114,7 +174,20 @@ export class VibikStore {
       activeSession,
       sessions: [...this.data.sessions],
       solves,
+      settings: { ...this.data.settings },
     };
+  }
+
+  /**
+   * Merges validated partial settings and persists atomically to store.json.
+   */
+  updateSettings(partial: Partial<VibikSettings>): VibikSettings {
+    this.data.settings = {
+      ...this.data.settings,
+      ...partial,
+    };
+    writeJsonAtomic(this.filePath, this.data);
+    return { ...this.data.settings };
   }
 
   /**

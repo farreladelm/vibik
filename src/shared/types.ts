@@ -137,3 +137,9 @@ export interface DeleteSolveResponse {
   deletedId: string;
   solves: Solve[];
 }
+
+export type UpdateSettingsRequest = Partial<VibikSettings>;
+
+export interface UpdateSettingsResponse {
+  settings: VibikSettings;
+}
