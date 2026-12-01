@@ -617,7 +617,7 @@ describe('Sidecar HTTP Server seam', () => {
 
   it('transitions AgentRunState to Busy on PreInvocation and back to Idle on Stop with fullyIdle: true', async () => {
     const dataDir = makeTempDataDir();
-    const server = createVibikServer({ dataDir, port: 0 });
+    const server = createVibikServer({ dataDir, port: 0, conversationService: null });
     servers.push(server);
     const { url } = await server.start();
 
@@ -658,7 +658,7 @@ describe('Sidecar HTTP Server seam', () => {
 
   it('ignores Stop with fullyIdle: false and ignores unrelated conversationIds while Busy', async () => {
     const dataDir = makeTempDataDir();
-    const server = createVibikServer({ dataDir, port: 0 });
+    const server = createVibikServer({ dataDir, port: 0, conversationService: null });
     servers.push(server);
     const { url } = await server.start();
 
@@ -1005,7 +1005,7 @@ describe('Sidecar HTTP Server seam', () => {
       });
 
     const dataDir = makeTempDataDir();
-    const server = createVibikServer({ dataDir, port: 0 });
+    const server = createVibikServer({ dataDir, port: 0, conversationService: null });
     servers.push(server);
     const { url } = await server.start();
 
