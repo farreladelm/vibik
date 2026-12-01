@@ -17,6 +17,24 @@ export type PanelMode = 'Active Timer' | 'Standby';
 
 export type AgentRunState = 'Busy' | 'Idle';
 
+export type ShowMode = 'auto' | 'manual';
+
+export interface VibikSettings {
+  showMode: ShowMode;
+  autoShowDelayMs: number;
+  postSolveDelayMs: number;
+  autoHideWhenIdle: boolean;
+  inspectionEnabled: boolean;
+}
+
+export const DEFAULT_VIBIK_SETTINGS: VibikSettings = {
+  showMode: 'auto',
+  autoShowDelayMs: 2000,
+  postSolveDelayMs: 2500,
+  autoHideWhenIdle: true,
+  inspectionEnabled: false,
+};
+
 export interface Solve {
   id: string;
   sessionId: string;
@@ -54,6 +72,7 @@ export interface VibikStateResponse {
   currentScramble: string;
   agentRunState: AgentRunState;
   eventsUrl?: string;
+  settings?: Partial<VibikSettings>;
   stats?: SessionStats;
 }
 
