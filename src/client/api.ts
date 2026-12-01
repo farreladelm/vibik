@@ -1,4 +1,5 @@
 import type {
+  AgentRunState,
   CreateSessionRequest,
   CreateSessionResponse,
   DeleteSessionResponse,
@@ -23,6 +24,11 @@ declare global {
   }
 }
 
+export interface AgentStateEvent {
+  agentRunState: AgentRunState;
+  trackedConversationId?: string | null;
+}
+
 export interface VibikClient {
   getState: () => Promise<VibikStateResponse>;
   switchPuzzleType: (puzzleType: PuzzleType) => Promise<VibikStateResponse>;
@@ -34,6 +40,10 @@ export interface VibikClient {
   activateSession: (id: string) => Promise<VibikStateResponse>;
   updateSolvePenalty: (id: string, penalty: Penalty) => Promise<UpdateSolvePenaltyResponse>;
   deleteSolve: (id: string) => Promise<DeleteSolveResponse>;
+  subscribeAgentState: (
+    eventsUrl: string | undefined,
+    onChange: (event: AgentStateEvent) => void,
+  ) => () => void;
 }
 
 function getTransportFetch(): typeof fetch {
@@ -70,7 +80,8 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 }
 
 /**
- * Creates the typed Vibik client using `window.sidecar.fetch` when available, falling back to `fetch`.
+ * Creates the typed Vibik client using `window.sidecar.fetch` when available, falling back to `fetch`,
+ * and subscribing to live Agent Run State events via EventSource.
  */
 export function createVibikClient(): VibikClient {
   return {
@@ -107,5 +118,28 @@ export function createVibikClient(): VibikClient {
       requestJson<DeleteSolveResponse>(`/api/solves/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+    subscribeAgentState: (eventsUrl, onChange) => {
+      if (typeof EventSource === 'undefined') {
+        return () => {};
+      }
+      const source = new EventSource(eventsUrl ?? '/api/events');
+      const handler = (event: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(String(event.data)) as Partial<AgentStateEvent>;
+          if (parsed.agentRunState === 'Busy' || parsed.agentRunState === 'Idle') {
+            onChange({
+              agentRunState: parsed.agentRunState,
+              trackedConversationId: parsed.trackedConversationId ?? null,
+            });
+          }
+        } catch {
+          // Ignore malformed SSE payloads.
+        }
+      };
+      source.addEventListener('agent-state', handler as EventListener);
+      return () => {
+        source.close();
+      };
+    },
   };
 }

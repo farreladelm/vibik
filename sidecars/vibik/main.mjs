@@ -141,6 +141,7 @@ async function main() {
         ),
       'DELETE',
     );
+    app.api('/api/hooks/agent-event', (data) => forward('POST', '/api/hooks/agent-event', data), 'POST');
 
     app.run();
     return;
