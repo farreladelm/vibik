@@ -72,7 +72,14 @@ body,
   cursor: not-allowed;
 }
 
+.header-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .session-badge,
+.agent-state-badge,
 .timer-state-badge {
   font-size: 12px;
   font-weight: 600;
@@ -80,6 +87,15 @@ body,
   border-radius: 999px;
   background: var(--vibik-card);
   border: 1px solid var(--vibik-border);
+}
+
+.agent-state-badge.agent-busy {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.agent-state-badge.agent-idle {
+  color: var(--vibik-muted);
 }
 
 .timer-state-badge {

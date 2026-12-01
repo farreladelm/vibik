@@ -78,6 +78,7 @@ async function main() {
     app.api('/api/puzzle-type', (data) => forward('POST', '/api/puzzle-type', data), 'POST');
     app.api('/api/scramble', (data) => forward('POST', '/api/scramble', data), 'POST');
     app.api('/api/solves', (data) => forward('POST', '/api/solves', data), 'POST');
+    app.api('/api/hooks/agent-event', (data) => forward('POST', '/api/hooks/agent-event', data), 'POST');
 
     app.run();
     return;

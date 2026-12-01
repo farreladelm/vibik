@@ -1,0 +1,16 @@
+{
+  "PreInvocation": [
+    {
+      "type": "command",
+      "command": "node ./scripts/vibik-hook.mjs",
+      "timeout": 2
+    }
+  ],
+  "Stop": [
+    {
+      "type": "command",
+      "command": "node ./scripts/vibik-hook.mjs",
+      "timeout": 2
+    }
+  ]
+}
