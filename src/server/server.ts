@@ -3,12 +3,15 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, relative, resolve } from 'node:path';
 import type {
   Penalty,
+  PuzzleType,
   RecordSolveRequest,
   RecordSolveResponse,
+  ScrambleRequest,
   ScrambleResponse,
+  SwitchPuzzleTypeRequest,
   VibikStateResponse,
 } from '../shared/types.js';
-import { generateScramble } from './scramble.js';
+import { generateScramble, isSupportedPuzzleType } from './scramble.js';
 import { VibikStore, writeJsonAtomic } from './store.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -85,29 +88,72 @@ export function createVibikServer(options: VibikServerOptions): VibikServer {
   let currentScramble = generateScramble(store.getSnapshot().activeSession.puzzleType);
   let boundUrl: string | null = null;
 
+  const buildStateResponse = (): VibikStateResponse => {
+    const snapshot = store.getSnapshot();
+    return {
+      activeSession: snapshot.activeSession,
+      sessions: snapshot.sessions,
+      solves: snapshot.solves,
+      currentScramble,
+      agentRunState: 'Idle',
+    };
+  };
+
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', boundUrl ?? 'http://127.0.0.1');
 
     if (method === 'GET' && url.pathname === '/api/state') {
-      const snapshot = store.getSnapshot();
-      const payload: VibikStateResponse = {
-        activeSession: snapshot.activeSession,
-        sessions: snapshot.sessions,
-        solves: snapshot.solves,
-        currentScramble,
-        agentRunState: 'Idle',
-      };
-      sendJson(res, 200, payload);
+      sendJson(res, 200, buildStateResponse());
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/puzzle-type') {
+      let body: SwitchPuzzleTypeRequest;
+      try {
+        body = (await readJsonBody(req)) as SwitchPuzzleTypeRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      if (!body || !isSupportedPuzzleType(body.puzzleType)) {
+        sendJson(res, 400, { error: 'Unsupported puzzle type' });
+        return;
+      }
+
+      const snapshot = store.switchPuzzleType(body.puzzleType);
+      currentScramble = generateScramble(snapshot.activeSession.puzzleType);
+      sendJson(res, 200, buildStateResponse());
       return;
     }
 
     if (method === 'POST' && url.pathname === '/api/scramble') {
-      const puzzleType = store.getSnapshot().activeSession.puzzleType;
-      currentScramble = generateScramble(puzzleType);
+      let body: ScrambleRequest;
+      try {
+        body = (await readJsonBody(req)) as ScrambleRequest;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return;
+      }
+
+      const activePuzzleType = store.getSnapshot().activeSession.puzzleType;
+      let targetPuzzleType: PuzzleType = activePuzzleType;
+      if (body && body.puzzleType !== undefined) {
+        if (!isSupportedPuzzleType(body.puzzleType)) {
+          sendJson(res, 400, { error: 'Unsupported puzzle type' });
+          return;
+        }
+        targetPuzzleType = body.puzzleType;
+      }
+
+      const scramble = generateScramble(targetPuzzleType);
+      if (targetPuzzleType === activePuzzleType) {
+        currentScramble = scramble;
+      }
       const payload: ScrambleResponse = {
-        puzzleType,
-        scramble: currentScramble,
+        puzzleType: targetPuzzleType,
+        scramble,
       };
       sendJson(res, 200, payload);
       return;

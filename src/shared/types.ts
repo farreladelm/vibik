@@ -1,5 +1,14 @@
 export type PuzzleType = '3x3' | '2x2' | '4x4' | '3x3 OH' | 'Pyraminx' | 'Skewb';
 
+export const PUZZLE_TYPES: readonly PuzzleType[] = [
+  '3x3',
+  '2x2',
+  '4x4',
+  '3x3 OH',
+  'Pyraminx',
+  'Skewb',
+];
+
 export type Penalty = 'none' | '+2' | 'DNF';
 
 export type TimerState = 'Idle' | 'Inspecting' | 'Running' | 'Post-Solve';
@@ -34,9 +43,17 @@ export interface VibikStateResponse {
   agentRunState: AgentRunState;
 }
 
+export interface ScrambleRequest {
+  puzzleType?: PuzzleType;
+}
+
 export interface ScrambleResponse {
   puzzleType: PuzzleType;
   scramble: string;
+}
+
+export interface SwitchPuzzleTypeRequest {
+  puzzleType: PuzzleType;
 }
 
 export interface RecordSolveRequest {

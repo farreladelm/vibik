@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Session, Solve, TimerState } from '../shared/types.js';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { PUZZLE_TYPES, type PuzzleType, type Session, type Solve, type TimerState } from '../shared/types.js';
 import type { VibikClient } from './api.js';
 
 const HOLD_READY_MS = 300;
@@ -45,6 +45,7 @@ export function VibikApp({ client }: VibikAppProps) {
   const [timerState, setTimerState] = useState<TimerState>('Idle');
   const [holdPhase, setHoldPhase] = useState<HoldPhase>('idle');
   const [elapsedMs, setElapsedMs] = useState<number>(0);
+  const [copied, setCopied] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const timerStateRef = useRef<TimerState>(timerState);
@@ -53,6 +54,7 @@ export function VibikApp({ client }: VibikAppProps) {
   const startedAtRef = useRef<number>(0);
   const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const justStoppedRef = useRef<boolean>(false);
 
   timerStateRef.current = timerState;
@@ -71,6 +73,14 @@ export function VibikApp({ client }: VibikAppProps) {
       clearInterval(tickIntervalRef.current);
       tickIntervalRef.current = null;
     }
+  }, []);
+
+  const clearCopyFeedback = useCallback(() => {
+    if (copyTimeoutRef.current !== null) {
+      clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = null;
+    }
+    setCopied(false);
   }, []);
 
   const startTimer = useCallback(() => {
@@ -102,13 +112,14 @@ export function VibikApp({ client }: VibikAppProps) {
     void client
       .recordSolve({ scramble, durationMs })
       .then((res) => {
+        clearCopyFeedback();
         setCurrentScramble(res.nextScramble);
         setSolves(res.solves);
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'Failed to record Solve');
       });
-  }, [clearTickInterval, client]);
+  }, [clearCopyFeedback, clearTickInterval, client]);
 
   useEffect(() => {
     let cancelled = false;
@@ -184,8 +195,9 @@ export function VibikApp({ client }: VibikAppProps) {
       window.removeEventListener('keyup', handleKeyUp);
       clearHoldTimeout();
       clearTickInterval();
+      clearCopyFeedback();
     };
-  }, [clearHoldTimeout, clearTickInterval, startTimer, stopTimer]);
+  }, [clearCopyFeedback, clearHoldTimeout, clearTickInterval, startTimer, stopTimer]);
 
   const handleFallbackToggle = useCallback(() => {
     if (timerStateRef.current === 'Running') {
@@ -194,6 +206,66 @@ export function VibikApp({ client }: VibikAppProps) {
       startTimer();
     }
   }, [startTimer, stopTimer]);
+
+  const handlePuzzleTypeChange = useCallback(
+    (event: ChangeEvent<HTMLSelectElement>) => {
+      if (timerStateRef.current === 'Running') return;
+      const nextPuzzleType = event.target.value as PuzzleType;
+      setError(null);
+      void client
+        .switchPuzzleType(nextPuzzleType)
+        .then((state) => {
+          clearCopyFeedback();
+          setActiveSession(state.activeSession);
+          setCurrentScramble(state.currentScramble);
+          setSolves(state.solves);
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : 'Failed to switch Puzzle Type');
+        });
+    },
+    [clearCopyFeedback, client],
+  );
+
+  const activePuzzleType: PuzzleType = activeSession?.puzzleType ?? '3x3';
+
+  const handleNextScramble = useCallback(() => {
+    if (timerStateRef.current === 'Running') return;
+    setError(null);
+    void client
+      .requestScramble(activePuzzleType)
+      .then((res) => {
+        clearCopyFeedback();
+        setCurrentScramble(res.scramble);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Failed to fetch next Scramble');
+      });
+  }, [activePuzzleType, clearCopyFeedback, client]);
+
+  const handleCopyScramble = useCallback(() => {
+    const scramble = scrambleRef.current;
+    if (!scramble) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setError('Clipboard unavailable');
+      return;
+    }
+
+    setError(null);
+    void navigator.clipboard
+      .writeText(scramble)
+      .then(() => {
+        clearCopyFeedback();
+        setCopied(true);
+        copyTimeoutRef.current = setTimeout(() => {
+          copyTimeoutRef.current = null;
+          setCopied(false);
+        }, 1500);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Failed to copy Scramble');
+      });
+  }, [clearCopyFeedback]);
 
   const statusHint =
     timerState === 'Running'
@@ -207,9 +279,25 @@ export function VibikApp({ client }: VibikAppProps) {
   return (
     <div className="vibik-panel" data-testid="vibik-panel">
       <header className="vibik-header">
-        <span className="session-badge" data-testid="session-badge">
-          {activeSession ? activeSession.name : '3x3 Default'}
-        </span>
+        <div className="vibik-header-left">
+          <select
+            className="puzzle-type-select"
+            aria-label="Puzzle Type"
+            data-testid="puzzle-type-select"
+            value={activePuzzleType}
+            disabled={timerState === 'Running'}
+            onChange={handlePuzzleTypeChange}
+          >
+            {PUZZLE_TYPES.map((puzzleType) => (
+              <option key={puzzleType} value={puzzleType}>
+                {puzzleType}
+              </option>
+            ))}
+          </select>
+          <span className="session-badge" data-testid="session-badge">
+            {activeSession ? activeSession.name : '3x3 Default'}
+          </span>
+        </div>
         <span className="timer-state-badge" data-testid="timer-state">
           {timerState}
         </span>
@@ -219,6 +307,26 @@ export function VibikApp({ client }: VibikAppProps) {
         <p className="scramble-text" data-testid="scramble-text">
           {currentScramble || 'Loading scramble...'}
         </p>
+        <div className="scramble-actions">
+          <button
+            type="button"
+            className="scramble-action-btn"
+            data-testid="next-scramble-btn"
+            disabled={timerState === 'Running'}
+            onClick={handleNextScramble}
+          >
+            Next Scramble
+          </button>
+          <button
+            type="button"
+            className={`scramble-action-btn${copied ? ' copied' : ''}`}
+            data-testid="copy-scramble-btn"
+            disabled={!currentScramble}
+            onClick={handleCopyScramble}
+          >
+            {copied ? 'Copied!' : 'Copy'}
+          </button>
+        </div>
       </section>
 
       <section

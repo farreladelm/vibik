@@ -44,6 +44,32 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vibik-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.puzzle-type-select {
+  font-family: var(--vibik-font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--vibik-card);
+  color: var(--vibik-fg);
+  border: 1px solid var(--vibik-border);
+  cursor: pointer;
+}
+
+.puzzle-type-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .session-badge,
@@ -61,6 +87,9 @@ body,
 }
 
 .scramble-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   background: var(--vibik-card);
   border: 1px solid var(--vibik-border);
   border-radius: 10px;
@@ -70,11 +99,49 @@ body,
 .scramble-text {
   margin: 0;
   font-family: var(--vibik-mono);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.5;
   text-align: center;
   letter-spacing: 0.02em;
   word-spacing: 0.15em;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.scramble-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scramble-action-btn {
+  min-width: 72px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--vibik-border);
+  background: var(--vibik-bg);
+  color: var(--vibik-fg);
+  font-family: var(--vibik-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.scramble-action-btn:hover:not(:disabled) {
+  border-color: var(--vibik-primary);
+}
+
+.scramble-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.scramble-action-btn.copied {
+  border-color: #22c55e;
+  color: #22c55e;
 }
 
 .timer-section {

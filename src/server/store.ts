@@ -94,6 +94,30 @@ export class VibikStore {
   }
 
   /**
+   * Switches the active Session to the requested Puzzle Type, creating its default Session if needed.
+   */
+  switchPuzzleType(puzzleType: PuzzleType): StoreSnapshot {
+    const current =
+      this.data.sessions.find((s) => s.id === this.data.activeSessionId) ?? this.data.sessions[0];
+    if (current.puzzleType === puzzleType) {
+      return this.getSnapshot();
+    }
+
+    let target =
+      this.data.sessions.find((s) => s.puzzleType === puzzleType && s.isDefault) ??
+      this.data.sessions.find((s) => s.puzzleType === puzzleType);
+
+    if (!target) {
+      target = createDefaultSession(puzzleType);
+      this.data.sessions.push(target);
+    }
+
+    this.data.activeSessionId = target.id;
+    writeJsonAtomic(this.filePath, this.data);
+    return this.getSnapshot();
+  }
+
+  /**
    * Appends a new Solve to the specified or active Session and persists atomically.
    */
   recordSolve(input: { scramble: string; durationMs: number; penalty?: Penalty; sessionId?: string }): Solve {
