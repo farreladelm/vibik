@@ -1,5 +1,4 @@
 node_modules/
-dist/
 .vibik-data/
 .env
 .env.*

@@ -1,8 +1,15 @@
-import { createRequire } from 'node:module';
+import * as scrambowModule from 'scrambow';
 import { PUZZLE_TYPES, type PuzzleType } from '../shared/types.js';
 
-const require = createRequire(import.meta.url);
-const { Scrambow } = require('scrambow') as typeof import('scrambow');
+type ScrambowModule = typeof import('scrambow') & {
+  default?: typeof import('scrambow');
+};
+
+const resolvedScrambow = scrambowModule as ScrambowModule;
+const Scrambow = resolvedScrambow.Scrambow ?? resolvedScrambow.default?.Scrambow;
+if (!Scrambow) {
+  throw new Error('Failed to resolve Scrambow constructor from scrambow package');
+}
 
 /**
  * Modular definition for a supported v1 Puzzle Type.
